@@ -24,6 +24,7 @@
 #include "cache.h"
 #include "catalog_mgr_client.h"
 #include "clientctx.h"
+#include "config_bundle.h"
 #include "crypto/hash.h"
 #include "directory_entry.h"
 #include "fetch.h"
@@ -47,7 +48,7 @@ extern char **environ;
 
 namespace config_repo {
 
-static const char *kConfigSubtree = "/etc/cvmfs";
+using config_bundle::kConfigSubtree;
 
 static const unsigned kDefaultTimeout = 10;
 // Bounds the unmanaged object cache, which only grows with new revisions
@@ -180,90 +181,104 @@ void PrepareFetchOptions(const string &workspace, unsigned timeout_s,
 }
 
 
-static bool ReadObject(MountPoint *mount_point, const string &path,
-                       const catalog::DirectoryEntry &dirent, string *content,
-                       string *error) {
-  if (dirent.IsChunkedFile() || dirent.IsExternalFile()) {
-    *error = path + ": chunked or external files are not supported";
-    return false;
+namespace {
+
+class MountPointReader {
+ public:
+  explicit MountPointReader(MountPoint *mount_point)
+      : mount_point_(mount_point) { }
+
+  bool Read(const string &path, const catalog::DirectoryEntry &dirent,
+            string *content, string *error) {
+    CacheManager::Label label;
+    label.path = path;
+    label.size = dirent.size();
+    label.zip_algorithm = dirent.compression_algorithm();
+    return ReadObject(CacheManager::LabeledObject(dirent.checksum(), label),
+                      dirent.size(), content, error);
   }
-  if (dirent.size() > ConfigRepoTree::kMaxFileSize) {
-    *error = path + ": file too large";
-    return false;
+
+  /**
+   * size is the expected size, or 0 if unknown
+   */
+  bool ReadObject(const CacheManager::LabeledObject &object, uint64_t size,
+                  string *content, string *error) {
+    const string &path = object.label.path;
+    const int fd = mount_point_->fetcher()->Fetch(object);
+    if (fd < 0) {
+      *error = path + ": fetch failed (" + StringifyInt(-fd) + ")";
+      return false;
+    }
+    CacheManager *cache_mgr = mount_point_->file_system()->cache_mgr();
+    const int64_t actual_size = cache_mgr->GetSize(fd);
+    if ((actual_size < 0)
+        || ((size > 0) && (static_cast<uint64_t>(actual_size) != size))
+        || (static_cast<uint64_t>(actual_size) > kMaxObjectSize)) {
+      cache_mgr->Close(fd);
+      *error = path + ": unexpected size";
+      return false;
+    }
+    content->resize(actual_size);
+    int64_t nbytes = 0;
+    while (nbytes < actual_size) {
+      const int64_t n = cache_mgr->Pread(fd, &(*content)[nbytes],
+                                         actual_size - nbytes, nbytes);
+      if (n <= 0)
+        break;
+      nbytes += n;
+    }
+    cache_mgr->Close(fd);
+    if (nbytes != actual_size) {
+      *error = path + ": short read";
+      return false;
+    }
+    return true;
   }
+
+ private:
+  // Bounds the bundle, which also holds all files of the tree
+  static const uint64_t kMaxObjectSize = 2 * ConfigRepoTree::kMaxTotalSize;
+  MountPoint *mount_point_;
+};
+
+
+/**
+ * Reads the tree from the config bundle that the manifest references, if
+ * any.  The bundle is verified through the signed manifest; it must describe
+ * the root catalog that the manifest references.
+ */
+bool ReadBundle(MountPoint *mount_point, MountPointReader *reader,
+                const string &config_repo, ConfigRepoTree *tree) {
+  const manifest::Manifest *manifest = mount_point->catalog_mgr()->manifest();
+  if ((manifest == NULL) || manifest->config_bundle().IsNull())
+    return false;
   CacheManager::Label label;
-  label.path = path;
-  label.size = dirent.size();
-  label.zip_algorithm = dirent.compression_algorithm();
-  const int fd = mount_point->fetcher()->Fetch(
-      CacheManager::LabeledObject(dirent.checksum(), label));
-  if (fd < 0) {
-    *error = path + ": fetch failed (" + StringifyInt(-fd) + ")";
+  label.path = config_repo + ":config bundle";
+  CacheManager::LabeledObject object(manifest->config_bundle(), label);
+  string buf;
+  string error;
+  ConfigRepoTree bundle_tree;
+  if (!reader->ReadObject(object, 0, &buf, &error)) {
+    LogCvmfs(kLogCvmfs, kLogDebug | kLogSyslogWarn,
+             "%s, falling back to the catalog", error.c_str());
     return false;
   }
-  CacheManager *cache_mgr = mount_point->file_system()->cache_mgr();
-  content->resize(dirent.size());
-  uint64_t nbytes = 0;
-  while (nbytes < dirent.size()) {
-    const int64_t n = cache_mgr->Pread(fd, &(*content)[nbytes],
-                                       dirent.size() - nbytes, nbytes);
-    if (n <= 0)
-      break;
-    nbytes += n;
-  }
-  cache_mgr->Close(fd);
-  if (nbytes != dirent.size()) {
-    *error = path + ": short read";
+  if (!config_bundle::Decode(buf, &bundle_tree)
+      || (bundle_tree.fqrn != config_repo)
+      || (bundle_tree.root_hash
+          != mount_point->catalog_mgr()->GetRootHash().ToString())) {
+    LogCvmfs(kLogCvmfs, kLogDebug | kLogSyslogWarn,
+             "config bundle %s of %s is invalid or outdated, falling back to "
+             "the catalog",
+             manifest->config_bundle().ToString().c_str(),
+             config_repo.c_str());
     return false;
   }
+  *tree = bundle_tree;
   return true;
 }
 
-
-static bool WalkTree(MountPoint *mount_point, const string &dir_path,
-                     uint64_t *total_size, ConfigRepoTree *tree,
-                     string *error) {
-  catalog::StatEntryList listing;
-  PathString dir;
-  dir.Assign(dir_path.data(), dir_path.length());
-  if (!mount_point->catalog_mgr()->ListingStat(dir, &listing)) {
-    *error = dir_path + ": listing failed";
-    return false;
-  }
-  for (unsigned i = 0; i < listing.size(); ++i) {
-    const string path = dir_path + "/" + listing.AtPtr(i)->name.ToString();
-    catalog::DirectoryEntry dirent;
-    if (!mount_point->catalog_mgr()->LookupPath(path, catalog::kLookupDefault,
-                                                &dirent)) {
-      *error = path + ": lookup failed";
-      return false;
-    }
-    if (tree->files.size() + tree->symlinks.size()
-        >= ConfigRepoTree::kMaxEntries) {
-      *error = "too many entries";
-      return false;
-    }
-    // Tree paths are relative to the repository root
-    const string rel_path = path.substr(1);
-    if (dirent.IsDirectory()) {
-      if (!WalkTree(mount_point, path, total_size, tree, error))
-        return false;
-    } else if (dirent.IsLink()) {
-      tree->symlinks[rel_path] = dirent.symlink().ToString();
-    } else if (dirent.IsRegular()) {
-      string content;
-      if (!ReadObject(mount_point, path, dirent, &content, error))
-        return false;
-      *total_size += content.size();
-      if (*total_size > ConfigRepoTree::kMaxTotalSize) {
-        *error = "config repository tree too large";
-        return false;
-      }
-      tree->files[rel_path] = content;
-    }
-  }
-  return true;
-}
+}  // anonymous namespace
 
 
 static bool FetchInProcess(const string &config_repo, const string &workspace,
@@ -291,17 +306,22 @@ static bool FetchInProcess(const string &config_repo, const string &workspace,
 
   InterruptCue interrupt_cue;
   const ClientCtxGuard ctxg(geteuid(), getegid(), getpid(), &interrupt_cue);
-  catalog::DirectoryEntry dirent;
-  if (!mount_point->catalog_mgr()->LookupPath(string(kConfigSubtree),
-                                              catalog::kLookupDefault, &dirent)
-      || !dirent.IsDirectory()) {
-    // An empty tree makes the parser treat the directory as missing
-    LogCvmfs(kLogCvmfs, kLogDebug, "%s has no %s", config_repo.c_str(),
-             kConfigSubtree);
-  } else {
-    uint64_t total_size = 0;
-    if (!WalkTree(mount_point, kConfigSubtree, &total_size, tree, error))
-      return false;
+  MountPointReader reader(mount_point);
+  if (!ReadBundle(mount_point, &reader, config_repo, tree)) {
+    catalog::DirectoryEntry dirent;
+    if (!mount_point->catalog_mgr()->LookupPath(
+            string(kConfigSubtree), catalog::kLookupDefault, &dirent)
+        || !dirent.IsDirectory()) {
+      // An empty tree makes the parser treat the directory as missing
+      LogCvmfs(kLogCvmfs, kLogDebug, "%s has no %s", config_repo.c_str(),
+               kConfigSubtree);
+    } else {
+      uint64_t total_size = 0;
+      if (!config_bundle::WalkTree(mount_point->catalog_mgr(), &reader,
+                                   kConfigSubtree, &total_size, tree, error)) {
+        return false;
+      }
+    }
   }
   tree->fqrn = config_repo;
   tree->revision = mount_point->catalog_mgr()->GetRevision();
