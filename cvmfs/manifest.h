@@ -119,6 +119,9 @@ class Manifest {
     root_path_ = shash::Md5(shash::AsciiPtr(root_path));
   }
   void set_reflog_hash(const shash::Any &checksum) { reflog_hash_ = checksum; }
+  void set_config_bundle(const shash::Any &config_bundle) {
+    config_bundle_ = config_bundle;
+  }
 
   uint64_t revision() const { return revision_; }
   std::string repository_name() const { return repository_name_; }
@@ -132,6 +135,7 @@ class Manifest {
   bool has_alt_catalog_path() const { return has_alt_catalog_path_; }
   shash::Any meta_info() const { return meta_info_; }
   shash::Any reflog_hash() const { return reflog_hash_; }
+  shash::Any config_bundle() const { return config_bundle_; }
 
   std::string MakeCatalogPath() const {
     return has_alt_catalog_path_ ? catalog_hash_.MakeAlternativePath()
@@ -174,6 +178,12 @@ class Manifest {
    * Hash of the reflog file
    */
   shash::Any reflog_hash_;
+
+  /**
+   * Hash of the etc/cvmfs tree of a config repository in one object, so that
+   * clients need not walk the catalog (see config_bundle.h)
+   */
+  shash::Any config_bundle_;
 };  // class Manifest
 
 }  // namespace manifest

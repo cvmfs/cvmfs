@@ -127,6 +127,11 @@ bool GetParamsFromFile(const std::string &repo_name, Params *params) {
   }
   params->garbage_collection = parser.IsOn(garbage_collection_str);
 
+  std::string config_bundle_str;
+  params->generate_config_bundle =
+      parser.GetValue("CVMFS_GENERATE_CONFIG_BUNDLE", &config_bundle_str)
+      && parser.IsOn(config_bundle_str);
+
   std::string use_autocatalogs_str;
   if (!parser.GetValue("CVMFS_AUTOCATALOGS", &use_autocatalogs_str)) {
     LogCvmfs(kLogReceiver, kLogSyslogErr,

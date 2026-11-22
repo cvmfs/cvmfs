@@ -566,6 +566,8 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
   manifest::ManifestEnsemble ensemble;
   shash::Any meta_info_hash;
   string meta_info;
+  shash::Any config_bundle_hash;
+  string config_bundle;
   shash::Any previous_catalog_hash;
   shash::Any current_catalog_hash;
 
@@ -747,6 +749,22 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
     }
     meta_info = string(reinterpret_cast<char *>(metainfo_memsink.data()),
                        metainfo_memsink.pos());
+  }
+
+  config_bundle_hash = ensemble.manifest->config_bundle();
+  if (!config_bundle_hash.IsNull()) {
+    const string url = *stratum0_url + "/data/" + config_bundle_hash.MakePath();
+    cvmfs::MemSink bundle_memsink;
+    download::JobInfo download_bundle(&url, true, false, &config_bundle_hash,
+                                      &bundle_memsink);
+    dl_retval = download_manager()->Fetch(&download_bundle);
+    if (dl_retval != download::kFailOk) {
+      LogCvmfs(kLogCvmfs, kLogStderr, "failed to fetch config bundle (%d - %s)",
+               dl_retval, download::Code2Ascii(dl_retval));
+      goto fini;
+    }
+    config_bundle = string(reinterpret_cast<char *>(bundle_memsink.data()),
+                           bundle_memsink.pos());
   }
 
   is_garbage_collectable = ensemble.manifest->garbage_collectable();
@@ -968,6 +986,16 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
         goto fini;
       }
     }
+    if (!config_bundle_hash.IsNull()) {
+      const unsigned char *data = reinterpret_cast<const unsigned char *>(
+          config_bundle.data());
+      StoreBuffer(data, config_bundle.size(), config_bundle_hash, true);
+      if (reflog != NULL && !reflog->AddConfigBundle(config_bundle_hash)) {
+        LogCvmfs(kLogCvmfs, kLogStderr,
+                 "Failed to add config bundle to Reflog.");
+        goto fini;
+      }
+    }
 
     // Create alternative bootstrapping symlinks for VOMS secured repos
     if (ensemble.manifest->has_alt_catalog_path()) {
@@ -980,7 +1008,10 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
                                    ensemble.manifest->history()))
                            && (meta_info_hash.IsNull()
                                || spooler->PlaceBootstrappingShortcut(
-                                   meta_info_hash));
+                                   meta_info_hash))
+                           && (config_bundle_hash.IsNull()
+                               || spooler->PlaceBootstrappingShortcut(
+                                   config_bundle_hash));
 
       if (!success) {
         LogCvmfs(kLogCvmfs, kLogStderr,

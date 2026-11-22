@@ -233,6 +233,7 @@ int CommandGc::Main(const ArgumentList &args) {
   preserved_objects.Fill(manifest->certificate());
   preserved_objects.Fill(manifest->history());
   preserved_objects.Fill(manifest->meta_info());
+  preserved_objects.Fill(manifest->config_bundle());
   GCAux collector_aux(config);
   success = collector_aux.CollectOlderThan(collector.oldest_trunk_catalog(),
                                            preserved_objects);

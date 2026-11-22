@@ -153,6 +153,13 @@ bool Reflog::AddMetainfo(const shash::Any &metainfo) {
 }
 
 
+bool Reflog::AddConfigBundle(const shash::Any &config_bundle) {
+  assert(config_bundle.HasSuffix()
+         && config_bundle.suffix == shash::kSuffixConfigBundle);
+  return AddReference(config_bundle, SqlReflog::kRefConfigBundle);
+}
+
+
 uint64_t Reflog::CountEntries() {
   assert(database_.get() != nullptr);
   const bool success_exec = count_references_->Execute();
@@ -207,6 +214,9 @@ bool Reflog::Remove(const shash::Any &hash) {
     case shash::kSuffixMetainfo:
       type = SqlReflog::kRefMetainfo;
       break;
+    case shash::kSuffixConfigBundle:
+      type = SqlReflog::kRefConfigBundle;
+      break;
     default:
       return false;
   }
@@ -247,6 +257,13 @@ bool Reflog::ContainsHistory(const shash::Any &history) const {
 bool Reflog::ContainsMetainfo(const shash::Any &metainfo) const {
   assert(metainfo.HasSuffix() && metainfo.suffix == shash::kSuffixMetainfo);
   return ContainsReference(metainfo, SqlReflog::kRefMetainfo);
+}
+
+
+bool Reflog::ContainsConfigBundle(const shash::Any &config_bundle) const {
+  assert(config_bundle.HasSuffix()
+         && config_bundle.suffix == shash::kSuffixConfigBundle);
+  return ContainsReference(config_bundle, SqlReflog::kRefConfigBundle);
 }
 
 

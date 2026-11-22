@@ -43,6 +43,7 @@ class CommandSign : public Command {
     r.push_back(Parameter::Switch('e',
                                   "return early, don't upload signed "
                                   "manifest"));
+    r.push_back(Parameter::Switch('F', "create the config bundle"));
     return r;
   }
   int Main(const ArgumentList &args);

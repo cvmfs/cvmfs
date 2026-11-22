@@ -47,7 +47,8 @@ class SqlReflog : public sqlite::Sql {
     kRefCatalog,
     kRefCertificate,
     kRefHistory,
-    kRefMetainfo
+    kRefMetainfo,
+    kRefConfigBundle
   };
 
   static shash::Suffix ToSuffix(const ReferenceType type);

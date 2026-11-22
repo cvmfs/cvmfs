@@ -247,6 +247,11 @@ class Spooler : public Observable<SpoolerResult> {
   void ProcessMetainfo(IngestionSource *source);
 
   /**
+   * Ownership of source is transferred to the ingestion pipeline
+   */
+  void ProcessConfigBundle(IngestionSource *source);
+
+  /**
    * Deletes the given file from the repository backend storage.  This requires
    * using WaitForUpload() to make sure the delete operations reached the
    * upload backend.

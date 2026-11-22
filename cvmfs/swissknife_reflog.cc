@@ -162,6 +162,14 @@ void CommandReconstructReflog::AddStaticManifestObjects(
     LogCvmfs(kLogCvmfs, kLogStdout, "Metainfo: %s",
              meta_info.ToString().c_str());
   }
+
+  const shash::Any config_bundle = manifest->config_bundle();
+  if (!config_bundle.IsNull()) {
+    success = reflog->AddConfigBundle(config_bundle);
+    assert(success);
+    LogCvmfs(kLogCvmfs, kLogStdout, "Config bundle: %s",
+             config_bundle.ToString().c_str());
+  }
 }
 
 

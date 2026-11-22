@@ -91,6 +91,10 @@ void Spooler::ProcessMetainfo(IngestionSource *source) {
   ingestion_pipeline_->Process(source, false, shash::kSuffixMetainfo);
 }
 
+void Spooler::ProcessConfigBundle(IngestionSource *source) {
+  ingestion_pipeline_->Process(source, false, shash::kSuffixConfigBundle);
+}
+
 void Spooler::Upload(const std::string &local_path,
                      const std::string &remote_path) {
   uploader_->UploadFile(

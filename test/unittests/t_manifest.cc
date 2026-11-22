@@ -89,4 +89,28 @@ TEST_F(T_Manifest, ReadBreadcrumb) {
   fclose(f);
 }
 
+TEST_F(T_Manifest, ConfigBundle) {
+  const shash::Any catalog_hash(shash::MkFromHexPtr(
+      shash::HexPtr("b99a789dcdffff8f95b977cc8e2037fcd3960b5b"),
+      shash::kSuffixCatalog));
+  Manifest manifest(catalog_hash, 1, "");
+  EXPECT_EQ(string::npos, manifest.ExportString().find("\nF"));
+
+  const shash::Any bundle(shash::MkFromHexPtr(
+      shash::HexPtr("f00fe8cbd611ce225d62341698b9408a47edf76b"),
+      shash::kSuffixConfigBundle));
+  manifest.set_config_bundle(bundle);
+  const string exported = manifest.ExportString();
+  EXPECT_NE(string::npos,
+            exported.find("\nFf00fe8cbd611ce225d62341698b9408a47edf76b\n"));
+
+  Manifest *loaded = Manifest::LoadMem(
+      reinterpret_cast<const unsigned char *>(exported.data()),
+      exported.size());
+  ASSERT_TRUE(loaded != NULL);
+  EXPECT_EQ(bundle, loaded->config_bundle());
+  EXPECT_EQ(shash::kSuffixConfigBundle, loaded->config_bundle().suffix);
+  delete loaded;
+}
+
 }  // namespace manifest

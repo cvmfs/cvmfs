@@ -7,6 +7,8 @@
 #include <memory>
 #include <string>
 
+#include "config_bundle.h"
+#include "ingestion/ingestion_source.h"
 #include "manifest.h"
 #include "object_fetcher.h"
 #include "reflog.h"
@@ -33,7 +35,7 @@ SigningTool::Result SigningTool::Run(
     const std::string &meta_info, const std::string &reflog_chksum_path,
     const std::string &proxy, const bool garbage_collectable,
     const bool bootstrap_shortcuts, const bool return_early,
-    const std::vector<shash::Any> reflog_catalogs) {
+    const std::vector<shash::Any> reflog_catalogs, const bool config_bundle) {
   shash::Any reflog_hash;
   if (reflog_chksum_path != "") {
     if (!manifest::Reflog::ReadChecksum(reflog_chksum_path, &reflog_hash)) {
@@ -134,6 +136,31 @@ SigningTool::Result SigningTool::Run(
     }
   }
 
+  // A bundle in the unsigned manifest may describe another root catalog
+  shash::Any config_bundle_hash;
+  if (config_bundle && !return_early) {
+    std::string bundle;
+    std::string error;
+    if (config_bundle::Build(repo_name, manifest->catalog_hash(),
+                             manifest->revision(), repo_url, temp_dir,
+                             server_tool_->download_manager(), &bundle,
+                             &error)) {
+      upload::Spooler::CallbackPtr callback = spooler->RegisterListener(
+          &SigningTool::ConfigBundleUploadCallback, this);
+      spooler->ProcessConfigBundle(new StringIngestionSource(bundle));
+      config_bundle_hash = config_bundle_hash_.Get();
+      spooler->UnregisterListener(callback);
+      if (config_bundle_hash.IsNull()) {
+        LogCvmfs(kLogCvmfs, kLogStderr, "Failed to upload config bundle");
+        return kError;
+      }
+    } else {
+      // Clients read the catalog instead
+      LogCvmfs(kLogCvmfs, kLogStderr,
+               "Warning: not creating a config bundle: %s", error.c_str());
+    }
+  }
+
   // Update Reflog database
   if (reflog.get() != nullptr) {
     reflog->BeginTransaction();
@@ -158,6 +185,14 @@ SigningTool::Result SigningTool::Run(
     if (!metainfo_hash.IsNull()) {
       if (!reflog->AddMetainfo(metainfo_hash)) {
         LogCvmfs(kLogCvmfs, kLogStderr, "Failed to add meta info to Reflog");
+        return kError;
+      }
+    }
+
+    if (!config_bundle_hash.IsNull()) {
+      if (!reflog->AddConfigBundle(config_bundle_hash)) {
+        LogCvmfs(kLogCvmfs, kLogStderr,
+                 "Failed to add config bundle to Reflog");
         return kError;
       }
     }
@@ -213,6 +248,7 @@ SigningTool::Result SigningTool::Run(
   if (!reflog_hash.IsNull()) {
     manifest->set_reflog_hash(reflog_hash);
   }
+  manifest->set_config_bundle(config_bundle_hash);
 
   std::string signed_manifest = manifest->ExportString();
   shash::Any published_hash(manifest->GetHashAlgorithm());
@@ -232,7 +268,10 @@ SigningTool::Result SigningTool::Run(
                                  manifest->history()))
                          && (metainfo_hash.IsNull()
                              || spooler->PlaceBootstrappingShortcut(
-                                 metainfo_hash));
+                                 metainfo_hash))
+                         && (config_bundle_hash.IsNull()
+                             || spooler->PlaceBootstrappingShortcut(
+                                 config_bundle_hash));
 
     if (!success) {
       LogCvmfs(kLogCvmfs, kLogStderr,
@@ -287,6 +326,20 @@ void SigningTool::CertificateUploadCallback(
   }
   certificate_hash_.Set(certificate_hash);
 }
+
+void SigningTool::ConfigBundleUploadCallback(
+    const upload::SpoolerResult &result) {
+  shash::Any config_bundle_hash;
+  if (result.return_code == 0) {
+    config_bundle_hash = result.content_hash;
+  } else {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "Failed to upload config bundle (retcode: %d)",
+             result.return_code);
+  }
+  config_bundle_hash_.Set(config_bundle_hash);
+}
+
 
 void SigningTool::MetainfoUploadCallback(const upload::SpoolerResult &result) {
   shash::Any metainfo_hash;

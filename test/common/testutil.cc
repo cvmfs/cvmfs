@@ -868,6 +868,11 @@ bool MockReflog::AddMetainfo(const shash::Any &metainfo) {
   return true;
 }
 
+bool MockReflog::AddConfigBundle(const shash::Any &config_bundle) {
+  references_[config_bundle] = time(NULL);
+  return true;
+}
+
 bool MockReflog::List(SqlReflog::ReferenceType type,
                       std::vector<shash::Any> *hashes) const {
   return ListOlderThan(type, static_cast<uint64_t>(-1), hashes);
@@ -921,4 +926,8 @@ bool MockReflog::ContainsHistory(const shash::Any &history) const {
 
 bool MockReflog::ContainsMetainfo(const shash::Any &metainfo) const {
   return references_.count(metainfo) == 1;
+}
+
+bool MockReflog::ContainsConfigBundle(const shash::Any &config_bundle) const {
+  return references_.count(config_bundle) == 1;
 }

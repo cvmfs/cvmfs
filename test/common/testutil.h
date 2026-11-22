@@ -820,6 +820,7 @@ class MockReflog : public MockObjectStorage<MockReflog> {
   bool AddCatalog(const shash::Any &catalog);
   bool AddHistory(const shash::Any &history);
   bool AddMetainfo(const shash::Any &metainfo);
+  bool AddConfigBundle(const shash::Any &config_bundle);
 
   uint64_t CountEntries() { return references_.size(); }
   bool List(SqlReflog::ReferenceType type,
@@ -836,6 +837,7 @@ class MockReflog : public MockObjectStorage<MockReflog> {
   bool ContainsCatalog(const shash::Any &catalog) const;
   bool ContainsHistory(const shash::Any &history) const;
   bool ContainsMetainfo(const shash::Any &metainfo) const;
+  bool ContainsConfigBundle(const shash::Any &config_bundle) const;
 
   void TakeDatabaseFileOwnership() { owns_database_file_ = true; }
   void DropDatabaseFileOwnership() { owns_database_file_ = false; }
