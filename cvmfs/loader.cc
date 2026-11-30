@@ -1330,7 +1330,8 @@ int FuseMain(int argc, char *argv[]) {
       }
       if (tokens.size() < i + 3)
         continue;
-      if (tokens[i + 2] != "cvmfs2")
+      // Match the type, not the source: the fsname can be set freely
+      if ((tokens[i + 1] != "fuse") && !HasPrefix(tokens[i + 1], "fuse.", false))
         continue;
       loader_exports_->device_id = tokens[2];
       break;
