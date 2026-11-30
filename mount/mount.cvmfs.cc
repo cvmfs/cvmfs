@@ -701,7 +701,9 @@ int main(int argc, char **argv) {
              reload_sockets.c_str());
     return 1;
   }
-  if (!unprivileged_mount) {
+  // Nothing to transfer if cvmfs2 runs as the caller.  This also keeps the
+  // owner of server spool directories, which the publisher writes to.
+  if (!unprivileged_mount && (uid_cvmfs != getuid())) {
     sysret = chown(workspace.c_str(), uid_cvmfs, getegid());
     if (sysret != 0) {
       LogCvmfs(kLogCvmfs, kLogStderr,
