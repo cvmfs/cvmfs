@@ -412,10 +412,10 @@ static int AttachMount(const std::string &mountpoint, const std::string &fqrn,
 
   char mntopt[128];
   snprintf(mntopt, sizeof(mntopt),
-           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d,subtype=cvmfs2",
+           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d",
            fuse_fd, info.st_mode & S_IFMT, geteuid(), getegid());
   // TODO(jblomer): remove NOSUID according to options
-  retval = mount(fqrn.c_str(), mountpoint.c_str(), "fuse",
+  retval = mount(fqrn.c_str(), mountpoint.c_str(), "fuse.cvmfs2",
                  MS_NODEV | MS_RDONLY | MS_NOSUID, mntopt);
   if (retval != 0) {
     LogCvmfs(kLogCvmfs, kLogStderr,

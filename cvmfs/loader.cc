@@ -1236,7 +1236,7 @@ int FuseMain(int argc, char *argv[]) {
     char opts[128];
     snprintf(
         opts, sizeof(opts),
-        "fd=%i,rootmode=%o,user_id=0,group_id=0,subtype=cvmfs2%s%s",
+        "fd=%i,rootmode=%o,user_id=0,group_id=0%s%s",
         premount_fd, info.st_mode & S_IFMT,
         MatchFuseOption(mount_options, "default_permissions")
             ? ",default_permissions"
@@ -1250,10 +1250,12 @@ int FuseMain(int argc, char *argv[]) {
     if (MatchFuseOption(mount_options, "ro")) {
       flags |= MS_RDONLY;
     }
-    if (mount(repository_name_->c_str(), mount_point_->c_str(), "fuse",
+    // The subtype goes into the type, as libfuse does it; as a mount option,
+    // kernels before 5.4 reject it
+    if (mount(repository_name_->c_str(), mount_point_->c_str(), "fuse.cvmfs2",
               flags, opts) == -1) {
       LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
-               "Failed to mount -t fuse -o %s %s %s (%d)", opts,
+               "Failed to mount -t fuse.cvmfs2 -o %s %s %s (%d)", opts,
                repository_name_->c_str(), mount_point_->c_str(), errno);
       return kFailPermission;
     }
