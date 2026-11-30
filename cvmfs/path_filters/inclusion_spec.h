@@ -6,8 +6,9 @@
 #define CVMFS_PATH_FILTERS_INCLUSION_SPEC_H_
 
 #include <string>
+#include <vector>
 
-#include "path_filters/relaxed_path_filter.h"
+#include "pathspec/pathspec.h"
 
 namespace catalog {
 
@@ -19,21 +20,32 @@ namespace catalog {
  *   version 1
  *   # comment
  *   /path/to/include
- *   !/path/to/exclude
+ *   !/path/to/include/but/not/this
+ *   /path/to/include/but/not/this/except/here
  *
- * Paths listed (without !) are INCLUDED in object replication. Paths prefixed
- * with ! are excluded (negating a parent inclusion). Anything not covered by
- * an inclusion rule is excluded. All catalogs are always replicated; only data
- * object downloads are skipped for excluded paths.
+ * Paths listed (without !) are INCLUDED in object replication, together with
+ * everything below them. Paths prefixed with ! are excluded, together with
+ * everything below them. Anything not covered by a rule is excluded. Patterns
+ * may contain * and ? wildcards; for absolute patterns they do not cross a /.
  *
- * Internally, this wraps a RelaxedPathFilter: positive rules in the spec mean
- * "include" (replicate objects, also covering parent and sub paths), while !
- * rules mean "exclude" (skip objects). IsExcluded() returns the negation of the
- * filter match.
+ * Rules can be nested to any depth: for a given path, the rule matching the
+ * deepest ancestor-or-self of the path decides. If several rules match at that
+ * level, the one with more wildcard-free path components wins, and if that is
+ * still a tie, the exclusion wins. Rule order in the file does not matter.
+ * Hence
+ *   /sw/icelake
+ *   !/sw/icelake/accel/nvidia/ *
+ *   /sw/icelake/accel/nvidia/cc80
+ * replicates icelake with only the cc80 GPU subtree. Relative ! patterns
+ * (e.g. !*.debug) match at any depth, as in .cvmfsdirtab.
  *
- * Only paths that correspond to nested catalog transition points are
- * meaningful. Paths that don't align with catalog boundaries will trigger
- * warnings during snapshot and be rounded up to the enclosing catalog.
+ * Directories on the way to an included path are never excluded, so that the
+ * included subtree remains reachable. This is conservative for wildcard rules:
+ * a directory counts as on the way if a positive rule could match below it.
+ *
+ * The Stratum-1 replicates per catalog: a nested catalog is pruned only if its
+ * transition point is excluded, so only rules on transition points matter
+ * there.
  */
 class InclusionSpec {
  public:
@@ -78,13 +90,28 @@ class InclusionSpec {
   const std::string &content() const { return content_; }
 
  private:
+  struct Rule {
+    Rule(const std::string &pattern, bool negation);
+
+    Pathspec pathspec;
+    bool is_negation;
+    // Number of path components without wildcards; breaks ties between
+    // rules matching at the same depth.
+    unsigned num_literal;
+    // ancestors[i] matches the first i + 1 path components of the pattern;
+    // used to keep directories on the way to an included path.
+    std::vector<Pathspec> ancestors;
+  };
+
   bool ParseVersion(const std::string &line);
   std::string StripVersionLine(const std::string &spec) const;
+  bool ParseRule(const std::string &line);
+  bool IsOnTheWayToInclusion(const std::string &path, unsigned depth) const;
 
   bool valid_;
   int version_;
   std::string content_;
-  RelaxedPathFilter filter_;
+  std::vector<Rule> rules_;
 };
 
 }  // namespace catalog
