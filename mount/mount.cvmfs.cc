@@ -647,11 +647,13 @@ int main(int argc, char **argv) {
     }
     // Unmounted from outside, e.g. by autofs after the idle timeout, and
     // remounted right away; the old cvmfs2 notices within a second and exits.
-    // With NFS, there is no fuse fd to take over.  A repository pinned to a
-    // root hash (server rdonly mounts) must not be taken over either: the old
-    // instance would keep serving its previous root hash.
-    const bool pinned = options_manager_.IsDefined("CVMFS_ROOT_HASH");
-    if (((backend == kBackendNfs) || pinned) && (mountpoint == prev_mountpoint)
+    // With NFS, there is no fuse fd to take over.  Server rdonly mounts
+    // (config=) and other repositories pinned to a root hash must not be taken
+    // over either: the old instance would keep serving its previous root hash.
+    const bool no_takeover = options_manager_.IsDefined("CVMFS_ROOT_HASH")
+                             || !config_files_opt.empty();
+    if (((backend == kBackendNfs) || no_takeover)
+        && (mountpoint == prev_mountpoint)
         && !IsMountPoint(mountpoint)) {
       if (!WaitForInstanceExit(fqrn, workspace)) {
         LogCvmfs(kLogCvmfs, kLogStderr,
