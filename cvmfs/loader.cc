@@ -1346,7 +1346,8 @@ int FuseMain(int argc, char *argv[]) {
       }
       if (tokens.size() < i + 3)
         continue;
-      if (tokens[i + 2] != *repository_name_)
+      // Not the source: an explicit fsname option may override the fqrn
+      if ((tokens[i + 1] != "fuse") && !HasPrefix(tokens[i + 1], "fuse.", false))
         continue;
       loader_exports_->device_id = tokens[2];
       break;
