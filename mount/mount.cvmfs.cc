@@ -508,8 +508,7 @@ int main(int argc, char **argv) {
     (void) SwitchCredentials(pw->pw_uid, pw->pw_gid, true);
   }
 
-  // Check mount options for config= parameter (used by server fstab entries)
-  // These config files will be parsed after defaults to override settings
+  // config= (used by server fstab entries) replaces the regular configuration
   string config_files_opt;
   for (unsigned i = 0; i < mount_options.size(); ++i) {
     vector<string> tokens = SplitString(mount_options[i], ',');
@@ -520,7 +519,8 @@ int main(int argc, char **argv) {
     }
   }
 
-  options_manager_.ParseDefault("");
+  if (config_files_opt.empty())
+    options_manager_.ParseDefault("");
   // A config= option is passed directly to cvmfs2, where it preserves the
   // device name verbatim.  Do the same here: server repositories may have an
   // unqualified name and their client.conf need not define a default domain.
@@ -537,11 +537,18 @@ int main(int argc, char **argv) {
   if (config_files_opt.empty()) {
     options_manager_.ParseDefault(fqrn);
   } else {
-    // Match cvmfs2's config= behavior: these files replace the normal
-    // repository configuration and are parsed after the global defaults.
+    // Parse only these files, like cvmfs2 does with config=, so that both
+    // agree on parameters such as the cache layout.
     vector<string> cf = SplitString(config_files_opt, ':');
     for (unsigned i = 0; i < cf.size(); ++i) {
       options_manager_.ParsePath(cf[i], false);
+    }
+    // Without CVMFS_USER, cvmfs2 keeps running as the caller (root for the
+    // server rdonly mounts), which owns the existing cache
+    if (!options_manager_.IsDefined("CVMFS_USER")) {
+      const struct passwd *caller = getpwuid(getuid());
+      if (caller != NULL)
+        options_manager_.SetValue("CVMFS_USER", caller->pw_name);
     }
   }
 
