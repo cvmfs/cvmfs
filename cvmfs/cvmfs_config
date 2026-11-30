@@ -1759,8 +1759,14 @@ cvmfs_probe() {
           # FSKit mounts do not carry the cvmfs2 fsname
           df -P "$CVMFS_MOUNT_DIR/$fqrn" 2>&1 | grep -q "$fqrn"
         else
-          # NFS frontend mounts show up as 127.0.0.1:/
-          df -P "$CVMFS_MOUNT_DIR/$fqrn" 2>&1 | grep -q -e ^cvmfs2 -e "^127\.0\.0\.1:/"
+          # Older mounts have fsname cvmfs2, NFS frontend mounts show up as
+          # 127.0.0.1:/
+          local mnt_source
+          mnt_source=$(df -P "$CVMFS_MOUNT_DIR/$fqrn" 2>/dev/null | awk 'NR == 2 {print $1}')
+          case "$mnt_source" in
+            cvmfs2*|"$fqrn"|127.0.0.1:/*) true ;;
+            *) false ;;
+          esac
         fi
         if [ $? -ne 0 ]; then
           echo "Failed!"
@@ -2126,11 +2132,31 @@ waitfor() {
 }
 
 
+# Stratum 0 rdonly mount points, managed by cvmfs_server
+list_server_rdonly_mounts() {
+  local conf
+  for conf in /etc/cvmfs/repositories.d/*/server.conf; do
+    [ -f "$conf" ] || continue
+    sed -n 's/^CVMFS_SPOOL_DIR=\(.*\)$/\1\/rdonly/p' "$conf" | tail -n 1
+  done
+}
+
+
 list_mounts() {
   # Matches lines that begin with cvmfs2 or /usr/bin/cvmfs2 (/bin/cvmfs2,
-  # /usr/local/bin/cvmfs2).  On macOS, NFS frontend mounts (served on
-  # 127.0.0.1:/) and FSKit mounts are listed as well.
+  # /usr/local/bin/cvmfs2): the fsname on macOS and of Linux mounts made by
+  # older clients.  On macOS, NFS frontend mounts (served on 127.0.0.1:/) and FSKit mounts
+  # are listed as well.
   mount -t $fuse_fs_type | grep "^\(/[^[:space:]]*/\)\?cvmfs2[[:space:]]"
+  if [ x"$sys_arch" = x"Linux" ]; then
+    local server_mnts
+    server_mnts="$(list_server_rdonly_mounts | sed 's/^.*$/ on & type /')"
+    if [ -n "$server_mnts" ]; then
+      mount -t fuse.cvmfs2 | grep -v -F -e "$server_mnts"
+    else
+      mount -t fuse.cvmfs2
+    fi
+  fi
   if [ x"$sys_arch" = x"Darwin" ]; then
     # FSKit ignores fsname; mounts show up as
     # "/dev/diskN on /Volumes/cvmfs/<fqrn> (macfuse, ..., fskit)".

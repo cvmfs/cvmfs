@@ -979,17 +979,17 @@ int FuseMain(int argc, char *argv[]) {
     }
   }
 
-  // Set fsname to repository FQRN for identifiability in mount output.
-  // mount.cvmfs passes fsname=<fqrn> already; for direct invocations
-  // or mounts via mount.fuse that don't set fsname, add it here.
+#ifndef __APPLE__
+  // Show mounts as "<fqrn> on <mountpoint> type fuse.cvmfs2".  macOS keeps
+  // the fsname set by mount.cvmfs, which cvmfs_config list_mounts matches.
   if (!MatchFuseOption(mount_options, "fsname=")) {
     fuse_opt_add_arg(mount_options,
                      ("-ofsname=" + *repository_name_).c_str());
   }
-  // Set subtype so mount output shows "fuse.cvmfs2" as the type
   if (!MatchFuseOption(mount_options, "subtype=")) {
     fuse_opt_add_arg(mount_options, "-osubtype=cvmfs2");
   }
+#endif
 
   if (!premounted_ && !DirectoryExists(*mount_point_)) {
     LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,

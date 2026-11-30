@@ -401,12 +401,12 @@ static int AttachMount(const std::string &mountpoint, const std::string &fqrn,
   if (retval != 0)
     return 1;
 
-  char mntopt[100];
+  char mntopt[128];
   snprintf(mntopt, sizeof(mntopt),
-           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d", fuse_fd,
-           info.st_mode & S_IFMT, geteuid(), getegid());
+           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d,subtype=cvmfs2",
+           fuse_fd, info.st_mode & S_IFMT, geteuid(), getegid());
   // TODO(jblomer): remove NOSUID according to options
-  retval = mount("cvmfs2", mountpoint.c_str(), "fuse",
+  retval = mount(fqrn.c_str(), mountpoint.c_str(), "fuse",
                  MS_NODEV | MS_RDONLY | MS_NOSUID, mntopt);
   if (retval != 0) {
     LogCvmfs(kLogCvmfs, kLogStderr,
@@ -804,7 +804,12 @@ int main(int argc, char **argv) {
 
   if (!unprivileged_mount)
     AddMountOption("system_mount", &mount_options);
+#ifdef __APPLE__
+  // cvmfs_config list_mounts identifies macFUSE mounts by this fsname
+  AddMountOption("fsname=cvmfs2", &mount_options);
+#else
   AddMountOption("fsname=" + fqrn, &mount_options);
+#endif
   if (!unprivileged_mount) {
     AddMountOption("allow_other", &mount_options);
     AddMountOption("grab_mountpoint", &mount_options);
