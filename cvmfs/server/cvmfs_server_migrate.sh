@@ -564,6 +564,11 @@ _migrate_144() {
   local name_pattern=$(printf '%s' "$name" | sed 's/\./\\./g')
   sed -i -e "s|^cvmfs2#\(${name_pattern}\) \(.*\) fuse \(.*\)fsname=${name_pattern},\(.*# added by CernVM-FS for ${name_pattern}\)|\1 \2 cvmfs \3\4|" /etc/fstab
   sed -i -e "s|^\(${name_pattern}\) \(.*\) fuse\.cvmfs2 \(.*\)fsname=${name_pattern},\(.*# added by CernVM-FS for ${name_pattern}\)|\1 \2 cvmfs \3\4|" /etc/fstab
+  if grep -q "^\(cvmfs2#\)\?${name_pattern}[[:space:]]\+${CVMFS_SPOOL_DIR}/rdonly[[:space:]]\+fuse" /etc/fstab; then
+    echo "    Warning: the rdonly entry for $name in /etc/fstab was not recognized"
+    echo "    and still uses the fuse type; it keeps working, but consider changing"
+    echo "    it to '$name ${CVMFS_SPOOL_DIR}/rdonly cvmfs ...' without fsname."
+  fi
 
   # Make sure the systemd mount unit exists
   if is_systemd; then
