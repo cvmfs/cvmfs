@@ -512,11 +512,6 @@ int main(int argc, char **argv) {
   // doesn't, they will be parsed as root.  Since cvmfs packaging always
   // adds a cvmfs user, this case is unlikely.
 
-  struct passwd *pw = getpwnam("cvmfs");
-  if (pw != NULL) {
-    (void) SwitchCredentials(pw->pw_uid, pw->pw_gid, true);
-  }
-
   // config= (used by server fstab entries) replaces the regular configuration
   string config_files_opt;
   for (unsigned i = 0; i < mount_options.size(); ++i) {
@@ -526,6 +521,13 @@ int main(int argc, char **argv) {
         config_files_opt = tokens[j].substr(7);
       }
     }
+  }
+
+  // config= files are read as the caller, as cvmfs2 does: they need not be
+  // readable by the cvmfs user, and cvmfs2 runs as the caller by default
+  struct passwd *pw = config_files_opt.empty() ? getpwnam("cvmfs") : NULL;
+  if (pw != NULL) {
+    (void) SwitchCredentials(pw->pw_uid, pw->pw_gid, true);
   }
 
   if (config_files_opt.empty())
