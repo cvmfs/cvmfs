@@ -176,12 +176,21 @@ static bool CheckProxy() {
 }
 
 
+// Same location as cvmfs2 uses; server repositories set CVMFS_TALK_SOCKET
+static string GetTalkSocket(const string &fqrn, const string &workspace) {
+  string param;
+  if (options_manager_.GetValue("CVMFS_TALK_SOCKET", &param))
+    return param;
+  return workspace + "/cvmfs_io." + fqrn;
+}
+
+
 static bool CheckConcurrentMount(const string &fqrn,
                                  const string &workspace,
                                  string *mountpointp) {
   LockFile(workspace + "/cvmfs_io." + fqrn + ".mountcheck.lock");
   // Try connecting to cvmfs_io socket
-  const int socket_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+  const int socket_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
   if (socket_fd < 0)
     return false;
 
@@ -206,7 +215,7 @@ static bool WaitForInstanceExit(const string &fqrn, const string &workspace) {
   const unsigned kTimeoutMs = 60000;
   const unsigned kIntervalMs = 250;
   for (unsigned waited = 0; waited < kTimeoutMs; waited += kIntervalMs) {
-    const int socket_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+    const int socket_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
     if (socket_fd < 0)
       return true;
     close(socket_fd);
@@ -219,7 +228,7 @@ static bool WaitForInstanceExit(const string &fqrn, const string &workspace) {
 static int GetExistingFuseFd(const string &fqrn, const string &workspace,
                              uid_t cvmfs_uid) {
   // Try connecting to cvmfs_io socket
-  const int talk_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+  const int talk_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
   if (talk_fd < 0)
     return -1;
 
@@ -634,11 +643,14 @@ int main(int argc, char **argv) {
       // Actually remounting is too hard, but pretend that it worked
       return 0;
     }
-    if ((backend == kBackendNfs) && (mountpoint == prev_mountpoint)
+    // Unmounted from outside, e.g. by autofs after the idle timeout, and
+    // remounted right away; the old cvmfs2 notices within a second and exits.
+    // With NFS, there is no fuse fd to take over.  A repository pinned to a
+    // root hash (server rdonly mounts) must not be taken over either: the old
+    // instance would keep serving its previous root hash.
+    const bool pinned = options_manager_.IsDefined("CVMFS_ROOT_HASH");
+    if (((backend == kBackendNfs) || pinned) && (mountpoint == prev_mountpoint)
         && !IsMountPoint(mountpoint)) {
-      // Unmounted from outside, e.g. by autofs after the idle timeout, and
-      // remounted right away; the old cvmfs2 notices within a second and
-      // exits.  There is no fuse fd to take over.
       if (!WaitForInstanceExit(fqrn, workspace)) {
         LogCvmfs(kLogCvmfs, kLogStderr,
                  "Previous instance of %s on %s does not terminate",
