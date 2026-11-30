@@ -1242,7 +1242,7 @@ is_subcommand() {
     skeleton migrate list-catalogs diff checkout update-geodb gc catalog-chown      \
     eliminate-hardlinks eliminate-bulk-hashes fix-stats update-info update-repoinfo \
     mount fix-permissions masterkeycard ingest ingestsql overlay merge-stats print-stats \
-    refresh-lease"
+    refresh-lease config-object"
 
   for possible_command in $supported_commands; do
     if [ x"$possible_command" = x"$subcommand" ]; then
@@ -1295,6 +1295,7 @@ Supported Commands:
                   [-R require masterkeycard key ]
                   [-V VOMS authorization] [-X (external data)]
                   [-x proxy url]
+                  [-C publish etc/cvmfs as a config object (config repository)]
                   <fully qualified repository name>
                   Creates a new repository with a given name
   connect-gw      -u <gateway hostname or API url>
@@ -1435,6 +1436,11 @@ Supported Commands:
   update-repoinfo [-f path to JSON file]
                   <fully qualified name>
                   Open repository meta info JSON file for editing
+  config-object   [-e enable | -d disable]
+                  <fully qualified name>
+                  Rebuild the config object of a config repository from its
+                  current etc/cvmfs tree; -e and -d first turn publishing the
+                  config object on or off
   ingest          -t tarfile
                   -b base directory
                   [-d <folder to delete>]

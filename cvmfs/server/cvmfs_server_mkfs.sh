@@ -228,10 +228,11 @@ cvmfs_server_mkfs() {
   local configure_apache=1
   local voms_authz=""
   local proxy_url
+  local generate_config_object=false
 
   # parameter handling
   OPTIND=1
-  while getopts "PXw:u:o:mf:vgG:a:zs:k:pRV:Z:x:ID" option; do
+  while getopts "PXw:u:o:mf:vgG:a:zs:k:pRV:Z:x:IDC" option; do
     case $option in
       D)
         publish_client_setup=1
@@ -296,6 +297,9 @@ cvmfs_server_mkfs() {
       I)
         ignore_manifest_overwrite=1
       ;;
+      C)
+        generate_config_object=true
+      ;;
       ?)
         shift $(($OPTIND-2))
         usage "Command mkfs: Unrecognized option: $1"
@@ -340,6 +344,10 @@ cvmfs_server_mkfs() {
     echo "Note: mountless publisher setup — FUSE mount will be skipped. Use cvmfs_server ingest for mountless gateway publishing."
   fi
   check_repository_existence $name  && die "The repository $name already exists"
+  # The gateway signs, so the option belongs in its server.conf
+  if [ x"$upstream_type" = xgw ] && [ x"$generate_config_object" = x"true" ]; then
+    die "Option -C has no effect on a gateway publisher; set CVMFS_GENERATE_CONFIG_OBJECT=true in the server.conf of $name on the gateway"
+  fi
   # if upstream is a gateway, we expect the repository to not be empty.
   if [ x"$upstream_type" != xgw ]; then
       if [ $ignore_manifest_overwrite -eq 0 ]; then
@@ -433,7 +441,8 @@ cvmfs_server_mkfs() {
                                          "$external_data"       \
                                          "$voms_authz"          \
                                          "$auto_tag_timespan"   \
-                                         "$proxy_url" || die "fail"
+                                         "$proxy_url"           \
+                                         "$generate_config_object" || die "fail"
   echo "done"
 
   # create or import security keys and certificates
