@@ -2132,12 +2132,15 @@ waitfor() {
 }
 
 
-# Stratum 0 rdonly mount points, managed by cvmfs_server
+# Stratum 0 rdonly mount points, managed by cvmfs_server.  Canonical paths,
+# as in the mount table.
 list_server_rdonly_mounts() {
-  local conf
+  local conf spool_dir
   for conf in /etc/cvmfs/repositories.d/*/server.conf; do
     [ -f "$conf" ] || continue
-    sed -n 's/^CVMFS_SPOOL_DIR=\(.*\)$/\1\/rdonly/p' "$conf" | tail -n 1
+    spool_dir="$(sed -n 's/^CVMFS_SPOOL_DIR=//p' "$conf" | tail -n 1)"
+    [ -n "$spool_dir" ] || continue
+    readlink -m "$spool_dir/rdonly"
   done
 }
 
