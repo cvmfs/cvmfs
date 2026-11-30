@@ -723,7 +723,7 @@ cvmfs_server_migrate() {
       creator="$(repository_creator_version $name)"
     fi
 
-    if [ "$creator" -lt 144 ]; then
+    if [ "$creator" -lt 144 ] && is_stratum0 $name; then
       _migrate_144 $name
       creator="$(repository_creator_version $name)"
     fi
