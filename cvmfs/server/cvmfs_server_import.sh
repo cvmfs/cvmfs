@@ -146,6 +146,7 @@ cvmfs_server_import() {
   is_root                           || die "Only root can create a new repository"
   check_upstream_validity $upstream
   check_cvmfs2_client               || die "cvmfs client missing"
+  check_cvmfs_mount_helper          || die "/sbin/mount.cvmfs does not support server mounts, update the cvmfs client"
   check_autofs_on_cvmfs             && die "Autofs on /cvmfs has to be disabled"
   ensure_swissknife_suid $unionfs   || die "Need CAP_SYS_ADMIN for cvmfs_swissknife"
   lower_hardlink_restrictions

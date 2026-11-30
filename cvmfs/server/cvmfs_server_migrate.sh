@@ -554,6 +554,7 @@ _migrate_144() {
   local server_conf="/etc/cvmfs/repositories.d/${name}/server.conf"
 
   load_repo_config $name
+  check_cvmfs_mount_helper || die "/sbin/mount.cvmfs does not support server mounts, update the cvmfs client before migrating $name"
   echo "Migrating repository '$name' from layout revision $(mangle_version_string $CVMFS_CREATOR_VERSION) to revision $(mangle_version_string $destination_version)"
 
   echo "--> adjusting /etc/fstab (use type cvmfs instead of fuse)"

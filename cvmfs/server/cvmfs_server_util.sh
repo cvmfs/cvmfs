@@ -668,6 +668,17 @@ check_cvmfs2_client() {
 }
 
 
+# checks if mount.cvmfs can mount the rdonly fstab entry (type cvmfs, config=);
+# older versions apply the client defaults and switch to the cvmfs user
+#
+# @return  0 if mount.cvmfs supports config= mounts
+check_cvmfs_mount_helper() {
+  local helper=/sbin/mount.cvmfs
+  cvmfs_sys_file_is_executable $helper || return 1
+  $helper -h 2>/dev/null | grep -q 'config='
+}
+
+
 # lowers restrictions of hardlink creation if needed
 # allows AUFS to properly whiteout files without root privileges
 # Note: this function requires a privileged user

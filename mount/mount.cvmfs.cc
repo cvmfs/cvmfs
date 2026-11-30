@@ -42,6 +42,8 @@ static void Usage(int output_dest) {
            "  mountpoint of the repository: <mountpoint>\n"
            "Options:\n"
            "  -o <mount options>\n"
+           "  -o config=<file>[:<file>...] read only these configuration files,\n"
+           "     as the caller (server rdonly mounts)\n"
            "  -f dry run, just prints out the mount command\n"
            "  -h print this help");
 }
