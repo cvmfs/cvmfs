@@ -2,7 +2,7 @@
  * This file is part of the CernVM File System.
  */
 
-#include "config_bundle.h"
+#include "config_object.h"
 
 #include <string>
 
@@ -14,7 +14,7 @@
 
 using namespace std;  // NOLINT
 
-namespace config_bundle {
+namespace config_object {
 
 namespace {
 
@@ -56,7 +56,7 @@ class StratumReader {
 
 bool Build(const string &fqrn, const shash::Any &root_hash, uint64_t revision,
            const string &stratum0, const string &temp_dir,
-           download::DownloadManager *download_mgr, string *bundle,
+           download::DownloadManager *download_mgr, string *object,
            string *error) {
   perf::Statistics statistics;
   catalog::SimpleCatalogManager catalog_mgr(root_hash, stratum0, temp_dir,
@@ -82,8 +82,8 @@ bool Build(const string &fqrn, const shash::Any &root_hash, uint64_t revision,
       return false;
     }
   }
-  *bundle = Encode(tree);
+  *object = Encode(tree);
   return true;
 }
 
-}  // namespace config_bundle
+}  // namespace config_object

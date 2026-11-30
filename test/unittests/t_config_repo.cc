@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "config_bundle.h"
+#include "config_object.h"
 #include "config_repo_fetch.h"
 #include "crypto/signature.h"
 #include "gtest/gtest.h"
@@ -421,21 +421,21 @@ TEST_F(T_ConfigRepo, FetchCacheOptions) {
 }
 
 
-TEST_F(T_ConfigRepo, ConfigBundle) {
-  const string bundle = config_bundle::Encode(tree_);
+TEST_F(T_ConfigRepo, ConfigObject) {
+  const string object = config_object::Encode(tree_);
   ConfigRepoTree decoded;
-  ASSERT_TRUE(config_bundle::Decode(bundle, &decoded));
+  ASSERT_TRUE(config_object::Decode(object, &decoded));
   EXPECT_EQ(tree_.fqrn, decoded.fqrn);
   EXPECT_EQ(tree_.revision, decoded.revision);
   EXPECT_EQ(tree_.root_hash, decoded.root_hash);
   EXPECT_EQ(tree_.files, decoded.files);
   EXPECT_EQ(tree_.symlinks, decoded.symlinks);
 
-  EXPECT_FALSE(config_bundle::Decode("", &decoded));
-  EXPECT_FALSE(config_bundle::Decode(tree_.Serialize(), &decoded));
-  EXPECT_FALSE(config_bundle::Decode(
-      string(config_bundle::kMagic) + "garbage", &decoded));
-  EXPECT_FALSE(config_bundle::Decode(bundle.substr(0, bundle.size() - 1),
+  EXPECT_FALSE(config_object::Decode("", &decoded));
+  EXPECT_FALSE(config_object::Decode(tree_.Serialize(), &decoded));
+  EXPECT_FALSE(config_object::Decode(
+      string(config_object::kMagic) + "garbage", &decoded));
+  EXPECT_FALSE(config_object::Decode(object.substr(0, object.size() - 1),
                                      &decoded));
 }
 

@@ -1,14 +1,14 @@
 /**
  * This file is part of the CernVM File System.
  *
- * The config bundle is one content-addressed object with the complete
+ * The config object is one content-addressed object with the complete
  * etc/cvmfs tree of a config repository, including the public keys.  The
  * signed manifest references it, so clients can read the configuration with
  * a single download instead of walking the catalog.
  */
 
-#ifndef CVMFS_CONFIG_BUNDLE_H_
-#define CVMFS_CONFIG_BUNDLE_H_
+#ifndef CVMFS_CONFIG_OBJECT_H_
+#define CVMFS_CONFIG_OBJECT_H_
 
 #include <cstring>
 #include <string>
@@ -22,11 +22,11 @@ namespace download {
 class DownloadManager;
 }
 
-namespace config_bundle {
+namespace config_object {
 
 const char kConfigSubtree[] = "/etc/cvmfs";
 // The version is part of the magic; the tree serialization is not stable
-const char kMagic[] = "CVMFSCFGBUNDLE1\n";
+const char kMagic[] = "CVMFSCFGOBJECT1\n";
 
 inline std::string Encode(const ConfigRepoTree &tree) {
   return std::string(kMagic) + tree.Serialize();
@@ -97,15 +97,15 @@ bool WalkTree(CatalogMgrT *catalog_mgr, ReaderT *reader,
 }
 
 /**
- * Builds the bundle for revision root_hash of repository fqrn from the
+ * Builds the config object for revision root_hash of repository fqrn from the
  * objects on stratum0.  Server side only.
  */
 bool Build(const std::string &fqrn, const shash::Any &root_hash,
            uint64_t revision, const std::string &stratum0,
            const std::string &temp_dir,
-           download::DownloadManager *download_mgr, std::string *bundle,
+           download::DownloadManager *download_mgr, std::string *object,
            std::string *error);
 
-}  // namespace config_bundle
+}  // namespace config_object
 
-#endif  // CVMFS_CONFIG_BUNDLE_H_
+#endif  // CVMFS_CONFIG_OBJECT_H_

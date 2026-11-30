@@ -517,7 +517,7 @@ set(CVMFS_UNITTEST_SOURCES
   ${CVMFS_SOURCE_DIR}/server_tool.cc
   ${CVMFS_SOURCE_DIR}/session_context.cc
   ${CVMFS_SOURCE_DIR}/signing_tool.cc
-  ${CVMFS_SOURCE_DIR}/config_bundle.cc
+  ${CVMFS_SOURCE_DIR}/config_object.cc
   ${CVMFS_SOURCE_DIR}/shortstring.cc
   ${CVMFS_SOURCE_DIR}/sql.cc
   ${CVMFS_SOURCE_DIR}/sqlitemem.cc
@@ -702,7 +702,7 @@ set(CVMFS_UNITTEST_MOCKFUSE_SOURCES
   ${CVMFS_SOURCE_DIR}/server_tool.cc
   ${CVMFS_SOURCE_DIR}/session_context.cc
   ${CVMFS_SOURCE_DIR}/signing_tool.cc
-  ${CVMFS_SOURCE_DIR}/config_bundle.cc
+  ${CVMFS_SOURCE_DIR}/config_object.cc
   ${CVMFS_SOURCE_DIR}/shortstring.cc
   ${CVMFS_SOURCE_DIR}/sql.cc
   ${CVMFS_SOURCE_DIR}/sqlitemem.cc

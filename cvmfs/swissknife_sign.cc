@@ -54,7 +54,7 @@ int swissknife::CommandSign::Main(const swissknife::ArgumentList &args) {
   const bool garbage_collectable = (args.count('g') > 0);
   const bool bootstrap_shortcuts = (args.count('A') > 0);
   const bool return_early = (args.count('e') > 0);
-  const bool config_bundle = (args.count('F') > 0);
+  const bool build_config_object = (args.count('F') > 0);
 
   string reflog_chksum_path;
   const shash::Any reflog_hash;
@@ -67,5 +67,5 @@ int swissknife::CommandSign::Main(const swissknife::ArgumentList &args) {
                           certificate, priv_key, repo_name, pwd, meta_info,
                           reflog_chksum_path, proxy, garbage_collectable,
                           bootstrap_shortcuts, return_early,
-                          std::vector<shash::Any>(), config_bundle);
+                          std::vector<shash::Any>(), build_config_object);
 }

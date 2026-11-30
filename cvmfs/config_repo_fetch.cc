@@ -24,7 +24,7 @@
 #include "cache.h"
 #include "catalog_mgr_client.h"
 #include "clientctx.h"
-#include "config_bundle.h"
+#include "config_object.h"
 #include "crypto/hash.h"
 #include "directory_entry.h"
 #include "fetch.h"
@@ -48,7 +48,7 @@ extern char **environ;
 
 namespace config_repo {
 
-using config_bundle::kConfigSubtree;
+using config_object::kConfigSubtree;
 
 static const unsigned kDefaultTimeout = 10;
 // Bounds the unmanaged object cache, which only grows with new revisions
@@ -236,45 +236,45 @@ class MountPointReader {
   }
 
  private:
-  // Bounds the bundle, which also holds all files of the tree
+  // Bounds the config object, which also holds all files of the tree
   static const uint64_t kMaxObjectSize = 2 * ConfigRepoTree::kMaxTotalSize;
   MountPoint *mount_point_;
 };
 
 
 /**
- * Reads the tree from the config bundle that the manifest references, if
- * any.  The bundle is verified through the signed manifest; it must describe
+ * Reads the tree from the config object that the manifest references, if
+ * any.  The object is verified through the signed manifest; it must describe
  * the root catalog that the manifest references.
  */
-bool ReadBundle(MountPoint *mount_point, MountPointReader *reader,
+bool ReadConfigObject(MountPoint *mount_point, MountPointReader *reader,
                 const string &config_repo, ConfigRepoTree *tree) {
   const manifest::Manifest *manifest = mount_point->catalog_mgr()->manifest();
-  if ((manifest == NULL) || manifest->config_bundle().IsNull())
+  if ((manifest == NULL) || manifest->config_object().IsNull())
     return false;
   CacheManager::Label label;
-  label.path = config_repo + ":config bundle";
-  CacheManager::LabeledObject object(manifest->config_bundle(), label);
+  label.path = config_repo + ":config object";
+  CacheManager::LabeledObject object(manifest->config_object(), label);
   string buf;
   string error;
-  ConfigRepoTree bundle_tree;
+  ConfigRepoTree object_tree;
   if (!reader->ReadObject(object, 0, &buf, &error)) {
     LogCvmfs(kLogCvmfs, kLogDebug | kLogSyslogWarn,
              "%s, falling back to the catalog", error.c_str());
     return false;
   }
-  if (!config_bundle::Decode(buf, &bundle_tree)
-      || (bundle_tree.fqrn != config_repo)
-      || (bundle_tree.root_hash
+  if (!config_object::Decode(buf, &object_tree)
+      || (object_tree.fqrn != config_repo)
+      || (object_tree.root_hash
           != mount_point->catalog_mgr()->GetRootHash().ToString())) {
     LogCvmfs(kLogCvmfs, kLogDebug | kLogSyslogWarn,
-             "config bundle %s of %s is invalid or outdated, falling back to "
+             "config object %s of %s is invalid or outdated, falling back to "
              "the catalog",
-             manifest->config_bundle().ToString().c_str(),
+             manifest->config_object().ToString().c_str(),
              config_repo.c_str());
     return false;
   }
-  *tree = bundle_tree;
+  *tree = object_tree;
   return true;
 }
 
@@ -307,7 +307,7 @@ static bool FetchInProcess(const string &config_repo, const string &workspace,
   InterruptCue interrupt_cue;
   const ClientCtxGuard ctxg(geteuid(), getegid(), getpid(), &interrupt_cue);
   MountPointReader reader(mount_point);
-  if (!ReadBundle(mount_point, &reader, config_repo, tree)) {
+  if (!ReadConfigObject(mount_point, &reader, config_repo, tree)) {
     catalog::DirectoryEntry dirent;
     if (!mount_point->catalog_mgr()->LookupPath(
             string(kConfigSubtree), catalog::kLookupDefault, &dirent)
@@ -317,7 +317,7 @@ static bool FetchInProcess(const string &config_repo, const string &workspace,
                kConfigSubtree);
     } else {
       uint64_t total_size = 0;
-      if (!config_bundle::WalkTree(mount_point->catalog_mgr(), &reader,
+      if (!config_object::WalkTree(mount_point->catalog_mgr(), &reader,
                                    kConfigSubtree, &total_size, tree, error)) {
         return false;
       }

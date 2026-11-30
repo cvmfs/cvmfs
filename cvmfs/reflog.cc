@@ -153,10 +153,10 @@ bool Reflog::AddMetainfo(const shash::Any &metainfo) {
 }
 
 
-bool Reflog::AddConfigBundle(const shash::Any &config_bundle) {
-  assert(config_bundle.HasSuffix()
-         && config_bundle.suffix == shash::kSuffixConfigBundle);
-  return AddReference(config_bundle, SqlReflog::kRefConfigBundle);
+bool Reflog::AddConfigObject(const shash::Any &config_object) {
+  assert(config_object.HasSuffix()
+         && config_object.suffix == shash::kSuffixConfigObject);
+  return AddReference(config_object, SqlReflog::kRefConfigObject);
 }
 
 
@@ -214,8 +214,8 @@ bool Reflog::Remove(const shash::Any &hash) {
     case shash::kSuffixMetainfo:
       type = SqlReflog::kRefMetainfo;
       break;
-    case shash::kSuffixConfigBundle:
-      type = SqlReflog::kRefConfigBundle;
+    case shash::kSuffixConfigObject:
+      type = SqlReflog::kRefConfigObject;
       break;
     default:
       return false;
@@ -260,10 +260,10 @@ bool Reflog::ContainsMetainfo(const shash::Any &metainfo) const {
 }
 
 
-bool Reflog::ContainsConfigBundle(const shash::Any &config_bundle) const {
-  assert(config_bundle.HasSuffix()
-         && config_bundle.suffix == shash::kSuffixConfigBundle);
-  return ContainsReference(config_bundle, SqlReflog::kRefConfigBundle);
+bool Reflog::ContainsConfigObject(const shash::Any &config_object) const {
+  assert(config_object.HasSuffix()
+         && config_object.suffix == shash::kSuffixConfigObject);
+  return ContainsReference(config_object, SqlReflog::kRefConfigObject);
 }
 
 

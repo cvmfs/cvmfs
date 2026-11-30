@@ -163,12 +163,12 @@ void CommandReconstructReflog::AddStaticManifestObjects(
              meta_info.ToString().c_str());
   }
 
-  const shash::Any config_bundle = manifest->config_bundle();
-  if (!config_bundle.IsNull()) {
-    success = reflog->AddConfigBundle(config_bundle);
+  const shash::Any config_object_hash = manifest->config_object();
+  if (!config_object_hash.IsNull()) {
+    success = reflog->AddConfigObject(config_object_hash);
     assert(success);
-    LogCvmfs(kLogCvmfs, kLogStdout, "Config bundle: %s",
-             config_bundle.ToString().c_str());
+    LogCvmfs(kLogCvmfs, kLogStdout, "Config object: %s",
+             config_object_hash.ToString().c_str());
   }
 }
 

@@ -150,7 +150,7 @@ std::string CommandScrub::CheckPathAndExtractHash(
       && last_character != shash::kSuffixCertificate
       && last_character != shash::kSuffixMicroCatalog
       && last_character != shash::kSuffixMetainfo
-      && last_character != shash::kSuffixConfigBundle) {
+      && last_character != shash::kSuffixConfigObject) {
     PrintAlert(Alerts::kUnexpectedModifier, full_path);
     return "";
   }

@@ -689,7 +689,7 @@ if (BUILD_SERVER)
        server_tool.cc
        session_context.cc
        signing_tool.cc
-       config_bundle.cc
+       config_object.cc
        shortstring.cc
        sql.cc
        sqlitemem.cc
@@ -1124,7 +1124,7 @@ if(BUILD_RECEIVER)
        server_tool.cc
        session_context.cc
        signing_tool.cc
-       config_bundle.cc
+       config_object.cc
        shortstring.cc
        ssl.cc
        statistics.cc

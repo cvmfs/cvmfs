@@ -249,7 +249,7 @@ class Spooler : public Observable<SpoolerResult> {
   /**
    * Ownership of source is transferred to the ingestion pipeline
    */
-  void ProcessConfigBundle(IngestionSource *source);
+  void ProcessConfigObject(IngestionSource *source);
 
   /**
    * Deletes the given file from the repository backend storage.  This requires

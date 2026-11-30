@@ -44,18 +44,18 @@ class SigningTool {
              const bool return_early = false,
              const std::vector<shash::Any> reflog_catalogs =
                  std::vector<shash::Any>(),
-             const bool config_bundle = false);
+             const bool build_config_object = false);
 
  protected:
   void CertificateUploadCallback(const upload::SpoolerResult &result);
   void MetainfoUploadCallback(const upload::SpoolerResult &result);
-  void ConfigBundleUploadCallback(const upload::SpoolerResult &result);
+  void ConfigObjectUploadCallback(const upload::SpoolerResult &result);
 
  private:
   ServerTool *server_tool_;
   Future<shash::Any> certificate_hash_;
   Future<shash::Any> metainfo_hash_;
-  Future<shash::Any> config_bundle_hash_;
+  Future<shash::Any> config_object_hash_;
 };
 
 #endif  // CVMFS_SIGNING_TOOL_H_

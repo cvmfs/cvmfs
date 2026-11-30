@@ -681,7 +681,7 @@ sign_manifest() {
   if [ x"$CVMFS_CATALOG_ALT_PATHS" = x"true" ]; then
     sign_command="$sign_command -A"
   fi
-  if [ x"$CVMFS_GENERATE_CONFIG_BUNDLE" = x"true" ]; then
+  if [ x"$CVMFS_GENERATE_CONFIG_OBJECT" = x"true" ]; then
     sign_command="$sign_command -F"
   fi
   if has_reflog_checksum $name; then

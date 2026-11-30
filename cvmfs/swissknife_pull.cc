@@ -566,8 +566,8 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
   manifest::ManifestEnsemble ensemble;
   shash::Any meta_info_hash;
   string meta_info;
-  shash::Any config_bundle_hash;
-  string config_bundle;
+  shash::Any config_object_hash;
+  string config_object_data;
   shash::Any previous_catalog_hash;
   shash::Any current_catalog_hash;
 
@@ -751,20 +751,20 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
                        metainfo_memsink.pos());
   }
 
-  config_bundle_hash = ensemble.manifest->config_bundle();
-  if (!config_bundle_hash.IsNull()) {
-    const string url = *stratum0_url + "/data/" + config_bundle_hash.MakePath();
-    cvmfs::MemSink bundle_memsink;
-    download::JobInfo download_bundle(&url, true, false, &config_bundle_hash,
-                                      &bundle_memsink);
-    dl_retval = download_manager()->Fetch(&download_bundle);
+  config_object_hash = ensemble.manifest->config_object();
+  if (!config_object_hash.IsNull()) {
+    const string url = *stratum0_url + "/data/" + config_object_hash.MakePath();
+    cvmfs::MemSink object_memsink;
+    download::JobInfo download_object(&url, true, false, &config_object_hash,
+                                      &object_memsink);
+    dl_retval = download_manager()->Fetch(&download_object);
     if (dl_retval != download::kFailOk) {
-      LogCvmfs(kLogCvmfs, kLogStderr, "failed to fetch config bundle (%d - %s)",
+      LogCvmfs(kLogCvmfs, kLogStderr, "failed to fetch config object (%d - %s)",
                dl_retval, download::Code2Ascii(dl_retval));
       goto fini;
     }
-    config_bundle = string(reinterpret_cast<char *>(bundle_memsink.data()),
-                           bundle_memsink.pos());
+    config_object_data = string(reinterpret_cast<char *>(object_memsink.data()),
+                                object_memsink.pos());
   }
 
   is_garbage_collectable = ensemble.manifest->garbage_collectable();
@@ -986,13 +986,13 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
         goto fini;
       }
     }
-    if (!config_bundle_hash.IsNull()) {
+    if (!config_object_hash.IsNull()) {
       const unsigned char *data = reinterpret_cast<const unsigned char *>(
-          config_bundle.data());
-      StoreBuffer(data, config_bundle.size(), config_bundle_hash, true);
-      if (reflog != NULL && !reflog->AddConfigBundle(config_bundle_hash)) {
+          config_object_data.data());
+      StoreBuffer(data, config_object_data.size(), config_object_hash, true);
+      if (reflog != NULL && !reflog->AddConfigObject(config_object_hash)) {
         LogCvmfs(kLogCvmfs, kLogStderr,
-                 "Failed to add config bundle to Reflog.");
+                 "Failed to add config object to Reflog.");
         goto fini;
       }
     }
@@ -1009,9 +1009,9 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
                            && (meta_info_hash.IsNull()
                                || spooler->PlaceBootstrappingShortcut(
                                    meta_info_hash))
-                           && (config_bundle_hash.IsNull()
+                           && (config_object_hash.IsNull()
                                || spooler->PlaceBootstrappingShortcut(
-                                   config_bundle_hash));
+                                   config_object_hash));
 
       if (!success) {
         LogCvmfs(kLogCvmfs, kLogStderr,

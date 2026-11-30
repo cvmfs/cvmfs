@@ -1,10 +1,10 @@
 #!/bin/bash
-cvmfs_test_name="Config bundle of a config repository"
+cvmfs_test_name="Config object of a config repository"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
 
-# With CVMFS_GENERATE_CONFIG_BUNDLE=true, publishing puts the etc/cvmfs tree
-# into one object referenced by the manifest's 'F' field.  The bundle must
+# With CVMFS_GENERATE_CONFIG_OBJECT=true, publishing puts the etc/cvmfs tree
+# into one object referenced by the manifest's 'F' field.  The object must
 # follow the published tree, survive check and replication, and be garbage
 # collected once its revision is gone.
 
@@ -21,17 +21,17 @@ object_exists() {
   curl -sfI "$(get_object_url $CVMFS_TEST_REPO $hash)" > /dev/null
 }
 
-decompress_bundle() {
+decompress_object() {
   local hash=$1
   curl -sf "$(get_object_url $CVMFS_TEST_REPO ${hash}F)" \
     | cvmfs_swissknife zpipe -d
 }
 
-set_bundle_option() {
+set_object_option() {
   local value=$1
   local conf=/etc/cvmfs/repositories.d/$CVMFS_TEST_REPO/server.conf
-  sudo sed -i '/^CVMFS_GENERATE_CONFIG_BUNDLE=/d' $conf || return 1
-  echo "CVMFS_GENERATE_CONFIG_BUNDLE=$value" | sudo tee -a $conf > /dev/null
+  sudo sed -i '/^CVMFS_GENERATE_CONFIG_OBJECT=/d' $conf || return 1
+  echo "CVMFS_GENERATE_CONFIG_OBJECT=$value" | sudo tee -a $conf > /dev/null
 }
 
 cvmfs_run_test() {
@@ -43,8 +43,8 @@ cvmfs_run_test() {
   create_empty_repo $CVMFS_TEST_REPO $CVMFS_TEST_USER NO -z -g || return 1
   [ -z "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 2
 
-  echo "*** publish an etc/cvmfs tree with the config bundle enabled"
-  set_bundle_option true || return 10
+  echo "*** publish an etc/cvmfs tree with the config object enabled"
+  set_object_option true || return 10
   start_transaction $CVMFS_TEST_REPO || return 11
   mkdir -p $repo_dir/etc/cvmfs/domain.d $repo_dir/etc/cvmfs/keys/test.org
   echo "CVMFS_TEST_694=default" > $repo_dir/etc/cvmfs/default.conf
@@ -56,50 +56,50 @@ cvmfs_run_test() {
   echo "outside of etc/cvmfs" > $repo_dir/README
   publish_repo $CVMFS_TEST_REPO || return 12
 
-  local bundle1=$(get_manifest_field $CVMFS_TEST_REPO F)
-  echo "*** bundle: $bundle1"
-  [ -n "$bundle1" ] || return 13
-  object_exists ${bundle1}F || return 14
-  decompress_bundle $bundle1 > bundle1 || return 15
-  head -c 16 bundle1 | grep -q "^CVMFSCFGBUNDLE1$" || return 16
-  grep -q "CVMFS_TEST_694=default" bundle1 || return 17
-  grep -q "etc/cvmfs/domain.d/test.org.conf" bundle1 || return 18
-  grep -q "BEGIN PUBLIC KEY" bundle1 || return 19
-  grep -q "etc/cvmfs/keys/alias.org" bundle1 || return 20
-  grep -q "outside of etc/cvmfs" bundle1 && return 21
-  grep -q "$(get_current_root_catalog $CVMFS_TEST_REPO)" bundle1 || return 22
+  local object1=$(get_manifest_field $CVMFS_TEST_REPO F)
+  echo "*** config object: $object1"
+  [ -n "$object1" ] || return 13
+  object_exists ${object1}F || return 14
+  decompress_object $object1 > object1 || return 15
+  head -c 16 object1 | grep -q "^CVMFSCFGOBJECT1$" || return 16
+  grep -q "CVMFS_TEST_694=default" object1 || return 17
+  grep -q "etc/cvmfs/domain.d/test.org.conf" object1 || return 18
+  grep -q "BEGIN PUBLIC KEY" object1 || return 19
+  grep -q "etc/cvmfs/keys/alias.org" object1 || return 20
+  grep -q "outside of etc/cvmfs" object1 && return 21
+  grep -q "$(get_current_root_catalog $CVMFS_TEST_REPO)" object1 || return 22
   check_repository $CVMFS_TEST_REPO -i || return 23
 
-  echo "*** a change to etc/cvmfs creates a new bundle"
+  echo "*** a change to etc/cvmfs creates a new config object"
   start_transaction $CVMFS_TEST_REPO || return 30
   echo "CVMFS_TEST_694=changed" > $repo_dir/etc/cvmfs/default.conf
   publish_repo $CVMFS_TEST_REPO || return 31
-  local bundle2=$(get_manifest_field $CVMFS_TEST_REPO F)
-  [ -n "$bundle2" ] && [ "$bundle2" != "$bundle1" ] || return 32
-  decompress_bundle $bundle2 | grep -q "CVMFS_TEST_694=changed" || return 33
+  local object2=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object2" ] && [ "$object2" != "$object1" ] || return 32
+  decompress_object $object2 | grep -q "CVMFS_TEST_694=changed" || return 33
 
-  echo "*** files that cannot be bundled leave the manifest without a bundle"
+  echo "*** files that cannot be included leave the manifest without one"
   start_transaction $CVMFS_TEST_REPO || return 40
   head -c $((2 * 1024 * 1024)) /dev/urandom > $repo_dir/etc/cvmfs/too-large
   publish_repo $CVMFS_TEST_REPO > publish.log 2>&1 || return 41
-  grep -q "not creating a config bundle" publish.log || return 42
+  grep -q "not creating a config object" publish.log || return 42
   [ -z "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 43
   start_transaction $CVMFS_TEST_REPO || return 44
   rm -f $repo_dir/etc/cvmfs/too-large
   publish_repo $CVMFS_TEST_REPO || return 45
-  local bundle3=$(get_manifest_field $CVMFS_TEST_REPO F)
-  [ -n "$bundle3" ] || return 46
+  local object3=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object3" ] || return 46
 
-  echo "*** disabling the option drops the bundle"
-  set_bundle_option false || return 50
+  echo "*** disabling the option drops the config object"
+  set_object_option false || return 50
   start_transaction $CVMFS_TEST_REPO || return 51
   publish_repo $CVMFS_TEST_REPO || return 52
   [ -z "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 53
-  set_bundle_option true || return 54
+  set_object_option true || return 54
   start_transaction $CVMFS_TEST_REPO || return 55
   publish_repo $CVMFS_TEST_REPO || return 56
-  local bundle4=$(get_manifest_field $CVMFS_TEST_REPO F)
-  [ -n "$bundle4" ] || return 57
+  local object4=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object4" ] || return 57
   check_repository $CVMFS_TEST_REPO -i || return 58
 
   echo "*** replicate the repository"
@@ -110,21 +110,21 @@ cvmfs_run_test() {
     $(get_repo_url $CVMFS_TEST_REPO) \
     /etc/cvmfs/keys/${CVMFS_TEST_REPO}.pub || return 60
   sudo cvmfs_server snapshot $replica_name || return 61
-  local replica_bundle
-  replica_bundle=$(get_manifest_field $replica_name F)
-  [ "$replica_bundle" = "$bundle4" ] || return 62
-  curl -sfI "$(get_object_url $replica_name ${bundle4}F)" > /dev/null \
+  local replica_object
+  replica_object=$(get_manifest_field $replica_name F)
+  [ "$replica_object" = "$object4" ] || return 62
+  curl -sfI "$(get_object_url $replica_name ${object4}F)" > /dev/null \
     || return 63
   check_repository $replica_name -i || return 64
   sudo cvmfs_server rmfs -f $replica_name || return 65
   CVMFS_TEST_694_REPLICA_NAME=""
 
-  echo "*** garbage collection removes the bundles of deleted revisions"
+  echo "*** garbage collection removes the config objects of deleted revisions"
   cvmfs_server gc -r0 -f $CVMFS_TEST_REPO || return 70
-  object_exists ${bundle1}F && return 71
-  object_exists ${bundle2}F && return 72
-  object_exists ${bundle3}F && return 73
-  object_exists ${bundle4}F || return 74
+  object_exists ${object1}F && return 71
+  object_exists ${object2}F && return 72
+  object_exists ${object3}F && return 73
+  object_exists ${object4}F || return 74
   check_repository $CVMFS_TEST_REPO -i || return 75
 
   return 0

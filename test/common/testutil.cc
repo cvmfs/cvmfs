@@ -868,8 +868,8 @@ bool MockReflog::AddMetainfo(const shash::Any &metainfo) {
   return true;
 }
 
-bool MockReflog::AddConfigBundle(const shash::Any &config_bundle) {
-  references_[config_bundle] = time(NULL);
+bool MockReflog::AddConfigObject(const shash::Any &config_object) {
+  references_[config_object] = time(NULL);
   return true;
 }
 
@@ -928,6 +928,6 @@ bool MockReflog::ContainsMetainfo(const shash::Any &metainfo) const {
   return references_.count(metainfo) == 1;
 }
 
-bool MockReflog::ContainsConfigBundle(const shash::Any &config_bundle) const {
-  return references_.count(config_bundle) == 1;
+bool MockReflog::ContainsConfigObject(const shash::Any &config_object) const {
+  return references_.count(config_object) == 1;
 }
