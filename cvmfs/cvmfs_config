@@ -7,6 +7,9 @@ INSTALL_BASE=$(echo "$SCRIPT_LOCATION" | sed -e 's/^\(.*\)\/bin$/\1/')
 INSTALL_BASE=$(echo "$INSTALL_BASE" | sed -e 's/^\(.*\)\/sbin$/\1/')
 SBIN_BASE="$( [ x"$INSTALL_BASE" = x"/usr" ] && echo "/sbin" || echo "${INSTALL_BASE}/sbin" )"
 
+# Warn if the cache quota leaves less than 15% free space on the file system
+CVMFS_CONFIG_CHECK_CACHE_MARGIN=${CVMFS_CONFIG_CHECK_CACHE_MARGIN:-1}
+
 # manpage generation with help2man might run when /etc/cvmfs/config.sh isn't available yet
 # Since config.sh isn't necessary for the help text, skip the check when only doing --help
 CVMFS_CONFIG_SKIP_ENV_PROBE=0
@@ -596,7 +599,8 @@ check_cache_partition_size() {
     echo "Error: file system hosting the cache for $fqrn too small (quota: ${quota_limit}M, total space: ${total_mb}M)."
     return 2
   fi
-  if [ $(($quota_limit*115/100)) -gt $total_mb ]; then
+  if [ "$CVMFS_CONFIG_CHECK_CACHE_MARGIN" = "1" ] && \
+     [ $(($quota_limit*115/100)) -gt $total_mb ]; then
     echo "Warning: less than 15% safety margin on file system hosting the cache for $fqrn (quota: ${quota_limit}M, total space: ${total_mb}M)."
     return 1
   fi
