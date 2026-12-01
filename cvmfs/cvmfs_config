@@ -1123,6 +1123,23 @@ cvmfs_chksetup() {
     fi
   done
 
+  # check that disk space and quota limit are compatible
+  # when CVMFS_REPOSITORIES is not set.
+  if [ -z "$repo_list" ]; then
+    local default_cache_dir
+    if check_is_on CVMFS_SHARED_CACHE; then
+      default_cache_dir="$CVMFS_CACHE_BASE/shared"
+    else
+      default_cache_dir="$CVMFS_CACHE_BASE"
+    fi
+    check_cache_partition_size "the default configuration" \
+      "$default_cache_dir" "${CVMFS_QUOTA_LIMIT:-0}"
+    case $? in
+      1) num_warnings=$(($num_warnings+1)) ;;
+      2) num_errors=$(($num_errors+1)) ;;
+    esac
+  fi
+
   if [ $(($num_warnings+$num_errors)) -eq 0 ]; then
     echo "OK"
   fi
