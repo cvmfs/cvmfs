@@ -5,7 +5,7 @@
 # Runs the client integration test suite on macOS with the NFS frontend
 # (CVMFS_MOUNT_BACKEND=nfs): cvmfs2 serves NFSv4 and the kernel NFS client
 # mounts it, no macFUSE.  Expects the package from ci/nfs4/pkg.sh to be
-# installed; see .github/workflows/ci_macos_nfs_tests.yml.
+# installed; see .github/workflows/ci_macos.yml.
 #
 # Exclusions: the former macOS FUSE CI list, plus tests that depend on a FUSE
 # device, the FUSE mount options, or reloading/attaching a FUSE session, and
