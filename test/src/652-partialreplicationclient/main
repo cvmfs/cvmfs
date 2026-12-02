@@ -27,9 +27,11 @@ desaster_cleanup() {
   local mnt2="$2"
   local partial_replica="$3"
   local full_replica="$4"
+  local mnt3="$5"
 
   sudo umount $mnt1 > /dev/null 2>&1
   sudo umount $mnt2 > /dev/null 2>&1
+  [ -z "$mnt3" ] || sudo umount $mnt3 > /dev/null 2>&1
   sudo cvmfs_server rmfs -f $partial_replica > /dev/null 2>&1
   sudo cvmfs_server rmfs -f $full_replica    > /dev/null 2>&1
 }
@@ -168,6 +170,64 @@ EOF
   echo "  (read correctly returned an error)"
 
   sudo umount $mnt_fail
+
+  # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+  # With full replicas also in CVMFS_SERVER_URL, a 404 from the partial
+  # replica must go to CVMFS_FULL_STRATUM1_URL for that object only, not
+  # fail the whole host chain over to the next server.
+  echo "*** Simulate an included object not yet on the partial replica"
+  local mnt_multi="${scratch_dir}/mnt_multi"
+  local included_hash
+  included_hash=$(get_xattr hash ${repo_dir}/included/file_included.txt)
+  [ -n "$included_hash" ] \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica; return 20; }
+  delete_hash_from_backend $partial_replica $included_hash \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica; return 21; }
+  load_repo_config $CVMFS_TEST_REPO
+
+  echo "*** Mount with partial and full replica in CVMFS_SERVER_URL"
+  local multi_config="${scratch_dir}/multi.conf"
+  local multi_cache="${scratch_dir}/cache_multi"
+  local multi_log="${scratch_dir}/multi.log"
+  cat > $multi_config << EOF
+CVMFS_MOUNT_DIR=/cvmfs
+CVMFS_CACHE_BASE=$multi_cache
+CVMFS_RELOAD_SOCKETS=$multi_cache
+CVMFS_SERVER_URL="$partial_url;$full_url"
+CVMFS_HTTP_PROXY=DIRECT
+CVMFS_PUBLIC_KEY=$pub_key
+CVMFS_PARTIAL_REPLICA_MODE=failover
+CVMFS_FULL_STRATUM1_URL=$full_url
+CVMFS_DEBUGLOG=$multi_log
+EOF
+
+  mkdir -p $mnt_multi $multi_cache
+  cvmfs2 -d -o config=$multi_config $CVMFS_TEST_REPO $mnt_multi \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 22; }
+
+  echo "*** Excluded file is fetched from the full replica directly"
+  cat ${mnt_multi}/excluded/file_excluded.txt \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 23; }
+  grep -q "excluded/file_excluded.txt is excluded, fetching from full replica" $multi_log \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 24; }
+  local current_host
+  current_host=$(get_xattr host $mnt_multi)
+  echo "  current host: $current_host"
+  [ "$current_host" = "$partial_url" ] \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 25; }
+
+  echo "*** Missing included file falls back without switching hosts"
+  cat ${mnt_multi}/included/file_included.txt \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 26; }
+  grep -q "included/file_included.txt not available on primary" $multi_log \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 27; }
+  current_host=$(get_xattr host $mnt_multi)
+  echo "  current host: $current_host"
+  [ "$current_host" = "$partial_url" ] \
+    || { desaster_cleanup $mnt_partial $mnt_fail $partial_replica $full_replica $mnt_multi; return 28; }
+
+  sudo umount $mnt_multi
 
   # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 

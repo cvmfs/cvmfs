@@ -85,6 +85,8 @@ void JobInfo::Init() {
   current_host_chain_index_ = -1;
 
   allow_failure_ = false;
+  no_failover_404_host_ = NULL;
+  failover_404_suppressed_ = false;
 
   memset(&zstream_, 0, sizeof(zstream_));
 }
