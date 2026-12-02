@@ -107,12 +107,15 @@ jobs:
           sudo mkdir -p /cvmfs/sft.cern.ch
           sudo CVMFS_NFS_DELEGATIONS=1 bash ci/nfs4/macos_lcg_test.sh build/cvmfs $LCG_PLATFORM
 
-      # A failed ROOT run must not leave a mount or server behind for the tests
+      # A failed ROOT run must not leave a mount or server behind for the tests.
+      # The tests mount as the runner user, and macOS refuses an unprivileged
+      # mount on a directory owned by someone else: drop the root-owned one.
       - name: Clean up after ROOT
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           if mount | grep -q " /cvmfs/sft.cern.ch "; then sudo umount -f /cvmfs/sft.cern.ch; fi
           sudo pkill -x cvmfs2 || true
+          sudo rmdir /cvmfs/sft.cern.ch
 
       - name: Run client tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
