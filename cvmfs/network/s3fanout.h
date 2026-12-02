@@ -19,6 +19,7 @@
 
 #include "dns.h"
 #include "duplex_curl.h"  // IWYU pragma: keep
+#include "duplex_testing.h"
 #include "ssl.h"
 #include "util/concurrency.h"
 #include "util/file_backed_buffer.h"
@@ -262,6 +263,7 @@ class S3FanoutManager : SingleCopy {
   std::string GetUriEncode(const std::string &val, bool encode_slash) const;
   std::string GetAwsV4SigningKey(const std::string &date) const;
   bool MkPayloadHash(const JobInfo &info, std::string *hex_hash) const;
+  FRIEND_TEST(T_S3Fanout, XAmzAclHeader);
   bool MkV2Authz(const JobInfo &info, std::vector<std::string> *headers) const;
   bool MkV4Authz(const JobInfo &info, std::vector<std::string> *headers) const;
   bool MkAzureAuthz(const JobInfo &info,
