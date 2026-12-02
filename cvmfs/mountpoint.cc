@@ -1589,7 +1589,9 @@ void MountPoint::CreateFetchers() {
  *  - Parses the inclusion spec and stores it in partial_inclusion_spec_.
  *  - Honours CVMFS_PARTIAL_REPLICA_MODE ("failover" [default] or "fail").
  *  - In failover mode, creates a full_replica_download_mgr_ from
- *    CVMFS_FULL_STRATUM1_URL and wires it as the fetcher's fallback.
+ *    CVMFS_FULL_STRATUM1_URL and wires it as the fetcher's fallback.  The
+ *    rest of CVMFS_SERVER_URL stays available for host failover when the
+ *    partial Stratum-1 is unreachable.
  */
 void MountPoint::SetupPartialReplica() {
   // Partial replica handling is opt-in on the client: only probe for and act
@@ -1695,7 +1697,8 @@ void MountPoint::SetupPartialReplica() {
   // fork; threads do not survive fork()).  libcvmfs leaves it synchronous.
 
   // Wire the full replica into the primary fetcher
-  fetcher_->SetFullReplicaDownloadManager(full_replica_download_mgr_);
+  fetcher_->SetFullReplicaDownloadManager(full_replica_download_mgr_,
+                                          primary_url, partial_inclusion_spec_);
 }
 
 

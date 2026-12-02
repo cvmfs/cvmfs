@@ -113,6 +113,12 @@ class JobInfo {
   // Don't fail-over proxies on download errors. default = false
   bool allow_failure_;
 
+  // A 404 from this host ends the job instead of failing over to the next
+  // host.  Used for a partial Stratum-1, whose 404s mean "not replicated": the
+  // caller retries from a full replica without moving the whole host chain.
+  const std::string *no_failover_404_host_;
+  bool failover_404_suppressed_;
+
   // TODO(heretherebedragons) c++11 allows to delegate constructors (N1986)
   // Replace Init() with JobInfo() that is called by the other constructors
   void Init();
@@ -214,6 +220,10 @@ class JobInfo {
   int current_host_chain_index() const { return current_host_chain_index_; }
 
   bool allow_failure() const { return allow_failure_; }
+  const std::string *no_failover_404_host() const {
+    return no_failover_404_host_;
+  }
+  bool failover_404_suppressed() const { return failover_404_suppressed_; }
   int64_t id() const { return id_; }
 
   std::string GetInfoHeaderContents(const std::string &templ);
@@ -278,6 +288,12 @@ class JobInfo {
   }
 
   void SetAllowFailure(bool allow_failure) { allow_failure_ = allow_failure; }
+  void SetNoFailover404Host(const std::string *host) {
+    no_failover_404_host_ = host;
+  }
+  void SetFailover404Suppressed(bool suppressed) {
+    failover_404_suppressed_ = suppressed;
+  }
 
   // needed for fetch.h ThreadLocalStorage
   JobInfo() { Init(); }

@@ -19,6 +19,10 @@
 
 class BackoffThrottle;
 
+namespace catalog {
+class InclusionSpec;
+}
+
 namespace perf {
 class Statistics;
 }
@@ -118,14 +122,20 @@ class Fetcher : SingleCopy {
   }
 
   /**
-   * Set the full-replica download manager used for partial replica failover.
-   * When the primary download fails with an HTTP error (404 from a partial
-   * Stratum-1), the download is retried using this manager whose host chain
-   * points to a full Stratum-1.  Ownership is NOT transferred.
+   * Enable partial replica failover.  Objects under paths excluded by `spec`
+   * are fetched from `full_replica_mgr` directly.  Other objects are fetched
+   * through the regular host chain, but a 404 from `partial_host` goes to
+   * `full_replica_mgr` instead of failing the host chain over.  If the full
+   * replica fails too, the regular host chain is tried without that
+   * restriction.  Ownership of the manager and the spec is NOT transferred.
    */
   void SetFullReplicaDownloadManager(
-      download::DownloadManager *full_replica_mgr) {
+      download::DownloadManager *full_replica_mgr,
+      const std::string &partial_host,
+      const catalog::InclusionSpec *spec) {
     full_replica_download_mgr_ = full_replica_mgr;
+    partial_replica_host_ = partial_host;
+    partial_inclusion_spec_ = spec;
   }
 
   CacheManager *cache_mgr() { return cache_mgr_; }
@@ -178,6 +188,9 @@ class Fetcher : SingleCopy {
   void SignalWaitingThreads(const int fd, const shash::Any &id,
                             ThreadLocalStorage *tls);
   int OpenSelect(const CacheManager::LabeledObject &object);
+  int RestartTxn(const CacheManager::LabeledObject &object, void *txn);
+  bool IsExcludedFromPartialReplica(
+      const CacheManager::LabeledObject &object) const;
 
   /**
    * Key to the thread's ThreadLocalStorage memory
@@ -201,6 +214,8 @@ class Fetcher : SingleCopy {
    * Not owned by this Fetcher.
    */
   download::DownloadManager *full_replica_download_mgr_;
+  std::string partial_replica_host_;
+  const catalog::InclusionSpec *partial_inclusion_spec_;
   BackoffThrottle *backoff_throttle_;
   perf::Counter *n_downloads;
   perf::Counter *n_invocations;
