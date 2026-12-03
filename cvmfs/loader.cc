@@ -979,6 +979,18 @@ int FuseMain(int argc, char *argv[]) {
     }
   }
 
+#ifndef __APPLE__
+  // Show mounts as "<fqrn> on <mountpoint> type fuse.cvmfs2".  macOS keeps
+  // the fsname set by mount.cvmfs, which cvmfs_config list_mounts matches.
+  if (!MatchFuseOption(mount_options, "fsname=")) {
+    fuse_opt_add_arg(mount_options,
+                     ("-ofsname=" + *repository_name_).c_str());
+  }
+  if (!MatchFuseOption(mount_options, "subtype=")) {
+    fuse_opt_add_arg(mount_options, "-osubtype=cvmfs2");
+  }
+#endif
+
   if (!premounted_ && !DirectoryExists(*mount_point_)) {
     LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
              "Mount point %s does not exist", mount_point_->c_str());
@@ -1237,10 +1249,13 @@ int FuseMain(int argc, char *argv[]) {
     if (MatchFuseOption(mount_options, "ro")) {
       flags |= MS_RDONLY;
     }
-    if (mount("cvmfs2", mount_point_->c_str(), "fuse", flags, opts) == -1) {
+    // Subtype in the type, as libfuse does: kernels before 5.4 reject the
+    // subtype= option
+    if (mount(repository_name_->c_str(), mount_point_->c_str(), "fuse.cvmfs2",
+              flags, opts) == -1) {
       LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
-               "Failed to mount -t fuse -o %s cvmfs2 %s (%d)", opts,
-               mount_point_->c_str(), errno);
+               "Failed to mount -t fuse.cvmfs2 -o %s %s %s (%d)", opts,
+               repository_name_->c_str(), mount_point_->c_str(), errno);
       return kFailPermission;
     }
 
@@ -1330,7 +1345,8 @@ int FuseMain(int argc, char *argv[]) {
       }
       if (tokens.size() < i + 3)
         continue;
-      if (tokens[i + 2] != "cvmfs2")
+      // Match the type, not the source: the fsname can be set freely
+      if ((tokens[i + 1] != "fuse") && !HasPrefix(tokens[i + 1], "fuse.", false))
         continue;
       loader_exports_->device_id = tokens[2];
       break;
