@@ -681,6 +681,9 @@ sign_manifest() {
   if [ x"$CVMFS_CATALOG_ALT_PATHS" = x"true" ]; then
     sign_command="$sign_command -A"
   fi
+  if [ x"$CVMFS_GENERATE_CONFIG_OBJECT" = x"true" ]; then
+    sign_command="$sign_command -F"
+  fi
   if has_reflog_checksum $name; then
     sign_command="$sign_command -R $(get_reflog_checksum $name)"
   fi
@@ -983,6 +986,7 @@ create_config_files_for_new_repository() {
   local voms_authz=${12}
   local auto_tag_timespan="${13}"
   local proxy_url=${14}
+  local generate_config_object=${15}
 
   # other configurations
   local spool_dir="/var/spool/cvmfs/${name}"
@@ -1040,6 +1044,10 @@ EOF
 
   if [ x"$proxy_url" != x"" ]; then
     echo "CVMFS_SERVER_PROXY=$proxy_url" >> $server_conf
+  fi
+
+  if [ x"$generate_config_object" = x"true" ]; then
+    echo "CVMFS_GENERATE_CONFIG_OBJECT=true" >> $server_conf
   fi
 
   if [ $configure_apache -eq 1 ] && is_local_upstream $upstream; then

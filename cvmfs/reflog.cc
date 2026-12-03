@@ -153,6 +153,13 @@ bool Reflog::AddMetainfo(const shash::Any &metainfo) {
 }
 
 
+bool Reflog::AddConfigObject(const shash::Any &config_object) {
+  assert(config_object.HasSuffix()
+         && config_object.suffix == shash::kSuffixConfigObject);
+  return AddReference(config_object, SqlReflog::kRefConfigObject);
+}
+
+
 uint64_t Reflog::CountEntries() {
   assert(database_.get() != nullptr);
   const bool success_exec = count_references_->Execute();
@@ -207,6 +214,9 @@ bool Reflog::Remove(const shash::Any &hash) {
     case shash::kSuffixMetainfo:
       type = SqlReflog::kRefMetainfo;
       break;
+    case shash::kSuffixConfigObject:
+      type = SqlReflog::kRefConfigObject;
+      break;
     default:
       return false;
   }
@@ -247,6 +257,13 @@ bool Reflog::ContainsHistory(const shash::Any &history) const {
 bool Reflog::ContainsMetainfo(const shash::Any &metainfo) const {
   assert(metainfo.HasSuffix() && metainfo.suffix == shash::kSuffixMetainfo);
   return ContainsReference(metainfo, SqlReflog::kRefMetainfo);
+}
+
+
+bool Reflog::ContainsConfigObject(const shash::Any &config_object) const {
+  assert(config_object.HasSuffix()
+         && config_object.suffix == shash::kSuffixConfigObject);
+  return ContainsReference(config_object, SqlReflog::kRefConfigObject);
 }
 
 
