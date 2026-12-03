@@ -20,7 +20,8 @@ class T_Options : public ::testing::Test {
     const char *keys[] = {"CVMFS_CACHE_BASE", "CVMFS_RELOAD_SOCKETS",
                           "CVMFS_SERVER_URL", "I", "XYZABC", "value",
                           "CVMFS_SHARED_CACHE", "CVMFS_HTTP_PROXY", "A", "B",
-                          "D", "F", "H", "VALFALSE", "VALTRUE", "FOO", "BAR"};
+                          "D", "F", "H", "J", "K", "VALFALSE", "VALTRUE",
+                          "FOO", "BAR"};
     for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i)
       unsetenv(keys[i]);
 
@@ -53,6 +54,8 @@ class T_Options : public ::testing::Test {
             "D=E # with a comment\n"
             "F=\"G\"\n"
             "H='I' \n"
+            "J=\"\"\n"
+            "K=''\n"
             "if false; then\n"
             "  VALFALSE=value\n"
             "fi\n"
@@ -77,12 +80,12 @@ class T_Options : public ::testing::Test {
   struct type { };
 
   unsigned ExpectedValues(const type<BashOptionsManager> type_specifier) {
-    return 15u;
+    return 17u;
   }
 
   unsigned ExpectedValues(const type<SimpleOptionsParser> type_specifier) {
     // the extras here are XYZABC and VALFALSE
-    return 17u;
+    return 19u;
   }
 
   unsigned ExpectedValues() { return ExpectedValues(type<OptionsT>()); }
@@ -150,6 +153,10 @@ TYPED_TEST(T_Options, ParsePath) {
   EXPECT_EQ("G", container);
   EXPECT_TRUE(options_manager.GetValue("H", &container));
   EXPECT_EQ("I", container);
+  EXPECT_TRUE(options_manager.GetValue("J", &container));
+  EXPECT_EQ("", container);
+  EXPECT_TRUE(options_manager.GetValue("K", &container));
+  EXPECT_EQ("", container);
 
   EXPECT_TRUE(options_manager.GetValue("FOO", &container));
   EXPECT_EQ("abc/atlas.cern.ch/fourtytwo.@bar@", container);
