@@ -25,6 +25,7 @@
 #include "catalog.h"
 #include "compression/compression.h"
 #include "crypto/hash.h"
+#include "crypto/signature.h"
 #include "history_sqlite.h"
 #include "manifest.h"
 #include "manifest_fetch.h"
@@ -42,6 +43,7 @@
 #include "util/shared_ptr.h"
 #include "util/smalloc.h"
 #include "util/string.h"
+#include "whitelist.h"
 
 using namespace std;  // NOLINT
 
@@ -253,6 +255,47 @@ static void StoreBuffer(const unsigned char *buffer, const unsigned size,
 static void WaitForStorage() {
   if (!preload_cache)
     spooler->WaitForUpload();
+}
+
+
+/**
+ * The whitelist in the ensemble is from the start of the pull.  Long pulls can
+ * outlive it, so fetch the current one again before storing it.  Keeps the
+ * original whitelist if the new one cannot be loaded or does not cover the
+ * manifest's certificate.
+ */
+static void RefreshWhitelist(const string &stratum0_url,
+                             const string &repository_name,
+                             download::DownloadManager *download_manager,
+                             signature::SignatureManager *signature_manager,
+                             manifest::ManifestEnsemble *ensemble) {
+  // Other fetches during the pull may have replaced the loaded certificate
+  if (!signature_manager->LoadCertificateMem(ensemble->cert_buf,
+                                             ensemble->cert_size)) {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "Warning: failed to reload certificate, keeping whitelist "
+             "fetched at start of replication");
+    return;
+  }
+
+  whitelist::Whitelist whitelist(repository_name, download_manager,
+                                 signature_manager);
+  whitelist::Failures retval = whitelist.LoadUrl(stratum0_url);
+  if (retval == whitelist::kFailOk)
+    retval = whitelist.VerifyLoadedCertificate();
+  if (retval != whitelist::kFailOk) {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "Warning: failed to refresh whitelist (%d - %s), keeping "
+             "whitelist fetched at start of replication",
+             retval, whitelist::Code2Ascii(retval));
+    return;
+  }
+
+  free(ensemble->whitelist_buf);
+  free(ensemble->whitelist_pkcs7_buf);
+  whitelist.CopyBuffers(&ensemble->whitelist_size, &ensemble->whitelist_buf,
+                        &ensemble->whitelist_pkcs7_size,
+                        &ensemble->whitelist_pkcs7_buf);
 }
 
 
@@ -1014,6 +1057,8 @@ int swissknife::CommandPull::Main(const swissknife::ArgumentList &args) {
                                                               0660);
       assert(retval);
     } else {
+      RefreshWhitelist(*stratum0_url, repository_name, download_manager(),
+                       signature_manager(), &ensemble);
       // pkcs#7 structure contains content + certificate + signature
       // So there is no race with whitelist and pkcs7 signature being out of
       // sync
