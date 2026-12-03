@@ -354,6 +354,7 @@ cvmfs_server_mkfs() {
     check_aufs                      || die "aufs kernel module missing"
   fi
   check_cvmfs2_client               || die "cvmfs client missing"
+  check_cvmfs_mount_helper          || die "/sbin/mount.cvmfs does not support server mounts, update the cvmfs client"
   check_autofs_on_cvmfs             && die "Autofs on /cvmfs has to be disabled"
   lower_hardlink_restrictions
   ensure_swissknife_suid $unionfs   || die "Need CAP_SYS_ADMIN for cvmfs_swissknife"

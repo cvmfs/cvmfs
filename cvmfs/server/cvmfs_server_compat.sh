@@ -98,6 +98,9 @@ Please upgrade CernVM-FS to manipulate this repository."
   #   142 --> 143
   #     -> Set CVMFS_USE_SSL_SYSTEM_CA client parameter on publisher node
   #
+  #   143 --> 144
+  #     -> /etc/fstab: mount the rdonly branch with type cvmfs instead of fuse
+  #
   # Note: I tried to make this code as verbose as possible
   #
   if [ "$creator" = "2.1.6" ] && version_greater_or_equal "2.1.7"; then
@@ -187,6 +190,11 @@ Please upgrade CernVM-FS to manipulate this repository."
   if [ "$creator" -eq 142 ] && is_stratum1 $name; then
     # skip this migrate if not on stratum 0
     creator=143
+  fi
+
+  if [ "$creator" -eq 143 ] && is_stratum1 $name; then
+    # skip this migrate if not on stratum 0
+    creator=144
   fi
 
   if [ "$creator" -lt "$(cvmfs_layout_revision)" ]; then

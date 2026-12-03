@@ -42,6 +42,8 @@ static void Usage(int output_dest) {
            "  mountpoint of the repository: <mountpoint>\n"
            "Options:\n"
            "  -o <mount options>\n"
+           "  -o config=<file>[:<file>...] read only these configuration files,\n"
+           "     as the caller (server rdonly mounts)\n"
            "  -f dry run, just prints out the mount command\n"
            "  -h print this help");
 }
@@ -176,12 +178,21 @@ static bool CheckProxy() {
 }
 
 
+// Same location as cvmfs2 uses; server repositories set CVMFS_TALK_SOCKET
+static string GetTalkSocket(const string &fqrn, const string &workspace) {
+  string param;
+  if (options_manager_.GetValue("CVMFS_TALK_SOCKET", &param))
+    return param;
+  return workspace + "/cvmfs_io." + fqrn;
+}
+
+
 static bool CheckConcurrentMount(const string &fqrn,
                                  const string &workspace,
                                  string *mountpointp) {
   LockFile(workspace + "/cvmfs_io." + fqrn + ".mountcheck.lock");
   // Try connecting to cvmfs_io socket
-  const int socket_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+  const int socket_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
   if (socket_fd < 0)
     return false;
 
@@ -206,7 +217,7 @@ static bool WaitForInstanceExit(const string &fqrn, const string &workspace) {
   const unsigned kTimeoutMs = 60000;
   const unsigned kIntervalMs = 250;
   for (unsigned waited = 0; waited < kTimeoutMs; waited += kIntervalMs) {
-    const int socket_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+    const int socket_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
     if (socket_fd < 0)
       return true;
     close(socket_fd);
@@ -219,7 +230,7 @@ static bool WaitForInstanceExit(const string &fqrn, const string &workspace) {
 static int GetExistingFuseFd(const string &fqrn, const string &workspace,
                              uid_t cvmfs_uid) {
   // Try connecting to cvmfs_io socket
-  const int talk_fd = ConnectSocket(workspace + "/cvmfs_io." + fqrn);
+  const int talk_fd = ConnectSocket(GetTalkSocket(fqrn, workspace));
   if (talk_fd < 0)
     return -1;
 
@@ -401,12 +412,12 @@ static int AttachMount(const std::string &mountpoint, const std::string &fqrn,
   if (retval != 0)
     return 1;
 
-  char mntopt[100];
+  char mntopt[128];
   snprintf(mntopt, sizeof(mntopt),
-           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d", fuse_fd,
-           info.st_mode & S_IFMT, geteuid(), getegid());
+           "ro,fd=%i,rootmode=%o,user_id=%d,group_id=%d",
+           fuse_fd, info.st_mode & S_IFMT, geteuid(), getegid());
   // TODO(jblomer): remove NOSUID according to options
-  retval = mount("cvmfs2", mountpoint.c_str(), "fuse",
+  retval = mount(fqrn.c_str(), mountpoint.c_str(), "fuse.cvmfs2",
                  MS_NODEV | MS_RDONLY | MS_NOSUID, mntopt);
   if (retval != 0) {
     LogCvmfs(kLogCvmfs, kLogStderr,
@@ -503,13 +514,30 @@ int main(int argc, char **argv) {
   // doesn't, they will be parsed as root.  Since cvmfs packaging always
   // adds a cvmfs user, this case is unlikely.
 
-  struct passwd *pw = getpwnam("cvmfs");
+  // config= (used by server fstab entries) replaces the regular configuration
+  string config_files_opt;
+  for (unsigned i = 0; i < mount_options.size(); ++i) {
+    vector<string> tokens = SplitString(mount_options[i], ',');
+    for (unsigned j = 0; j < tokens.size(); ++j) {
+      if (HasPrefix(tokens[j], "config=", false)) {
+        config_files_opt = tokens[j].substr(7);
+      }
+    }
+  }
+
+  // config= files are read as the caller, as cvmfs2 does: they need not be
+  // readable by the cvmfs user, and cvmfs2 runs as the caller by default
+  struct passwd *pw = config_files_opt.empty() ? getpwnam("cvmfs") : NULL;
   if (pw != NULL) {
     (void) SwitchCredentials(pw->pw_uid, pw->pw_gid, true);
   }
 
-  options_manager_.ParseDefault("");
-  const string fqrn = MkFqrn(device);
+  if (config_files_opt.empty())
+    options_manager_.ParseDefault("");
+  // A config= option is passed directly to cvmfs2, where it preserves the
+  // device name verbatim.  Do the same here: server repositories may have an
+  // unqualified name and their client.conf need not define a default domain.
+  const string fqrn = config_files_opt.empty() ? MkFqrn(device) : device;
   // Bail in case we could not form a Fqrn
   if (fqrn.empty()) {
     LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
@@ -518,7 +546,24 @@ int main(int argc, char **argv) {
   }
   options_manager_.SwitchTemplateManager(
       new DefaultOptionsTemplateManager(fqrn));
-  options_manager_.ParseDefault(fqrn);
+
+  if (config_files_opt.empty()) {
+    options_manager_.ParseDefault(fqrn);
+  } else {
+    // Parse only these files, like cvmfs2 does with config=, so that both
+    // agree on parameters such as the cache layout.
+    vector<string> cf = SplitString(config_files_opt, ':');
+    for (unsigned i = 0; i < cf.size(); ++i) {
+      options_manager_.ParsePath(cf[i], false);
+    }
+    // Without CVMFS_USER, cvmfs2 keeps running as the caller (root for the
+    // server rdonly mounts), which owns the existing cache
+    if (!options_manager_.IsDefined("CVMFS_USER")) {
+      const struct passwd *caller = getpwuid(getuid());
+      if (caller != NULL)
+        options_manager_.SetValue("CVMFS_USER", caller->pw_name);
+    }
+  }
 
   if (pw != NULL) {
     (void) SwitchCredentials(0, 0, true);
@@ -602,11 +647,16 @@ int main(int argc, char **argv) {
       // Actually remounting is too hard, but pretend that it worked
       return 0;
     }
-    if ((backend == kBackendNfs) && (mountpoint == prev_mountpoint)
+    // Unmounted from outside, e.g. by autofs after the idle timeout, and
+    // remounted right away; the old cvmfs2 notices within a second and exits.
+    // With NFS, there is no fuse fd to take over.  Server rdonly mounts
+    // (config=) and other repositories pinned to a root hash must not be taken
+    // over either: the old instance would keep serving its previous root hash.
+    const bool no_takeover = options_manager_.IsDefined("CVMFS_ROOT_HASH")
+                             || !config_files_opt.empty();
+    if (((backend == kBackendNfs) || no_takeover)
+        && (mountpoint == prev_mountpoint)
         && !IsMountPoint(mountpoint)) {
-      // Unmounted from outside, e.g. by autofs after the idle timeout, and
-      // remounted right away; the old cvmfs2 notices within a second and
-      // exits.  There is no fuse fd to take over.
       if (!WaitForInstanceExit(fqrn, workspace)) {
         LogCvmfs(kLogCvmfs, kLogStderr,
                  "Previous instance of %s on %s does not terminate",
@@ -669,7 +719,9 @@ int main(int argc, char **argv) {
              reload_sockets.c_str());
     return 1;
   }
-  if (!unprivileged_mount) {
+  // Nothing to transfer if cvmfs2 runs as the caller.  This also keeps the
+  // owner of server spool directories, which the publisher writes to.
+  if (!unprivileged_mount && (uid_cvmfs != getuid())) {
     sysret = chown(workspace.c_str(), uid_cvmfs, getegid());
     if (sysret != 0) {
       LogCvmfs(kLogCvmfs, kLogStderr,
@@ -779,7 +831,12 @@ int main(int argc, char **argv) {
 
   if (!unprivileged_mount)
     AddMountOption("system_mount", &mount_options);
+#ifdef __APPLE__
+  // cvmfs_config list_mounts identifies macFUSE mounts by this fsname
   AddMountOption("fsname=cvmfs2", &mount_options);
+#else
+  AddMountOption("fsname=" + fqrn, &mount_options);
+#endif
   if (!unprivileged_mount) {
     AddMountOption("allow_other", &mount_options);
     AddMountOption("grab_mountpoint", &mount_options);

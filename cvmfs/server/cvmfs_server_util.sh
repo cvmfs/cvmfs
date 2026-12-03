@@ -509,7 +509,7 @@ cvmfs_version_string() {
 
 # Tracks changes to the organization of files and directories.
 # Stored in CVMFS_CREATOR_VERSION.  Started with 137.
-cvmfs_layout_revision() { echo "143"; }
+cvmfs_layout_revision() { echo "144"; }
 
 version_major() { echo $1 | cut --delimiter=. --fields=1 | grep -oe '^[0-9]\+'; }
 version_minor() { echo $1 | cut --delimiter=. --fields=2 | grep -oe '^[0-9]\+'; }
@@ -665,6 +665,17 @@ check_overlayfs_version() {
 # @return  0 if cvmfs2 client is installed
 check_cvmfs2_client() {
   cvmfs_sys_file_is_executable /usr/bin/cvmfs2
+}
+
+
+# checks if mount.cvmfs can mount the rdonly fstab entry (type cvmfs, config=);
+# older versions apply the client defaults and switch to the cvmfs user
+#
+# @return  0 if mount.cvmfs supports config= mounts
+check_cvmfs_mount_helper() {
+  local helper=/sbin/mount.cvmfs
+  cvmfs_sys_file_is_executable $helper || return 1
+  $helper -h 2>/dev/null | grep -q 'config='
 }
 
 

@@ -979,6 +979,18 @@ int FuseMain(int argc, char *argv[]) {
     }
   }
 
+#ifndef __APPLE__
+  // Show mounts as "<fqrn> on <mountpoint> type fuse.cvmfs2".  macOS keeps
+  // the fsname set by mount.cvmfs, which cvmfs_config list_mounts matches.
+  if (!MatchFuseOption(mount_options, "fsname=")) {
+    fuse_opt_add_arg(mount_options,
+                     ("-ofsname=" + *repository_name_).c_str());
+  }
+  if (!MatchFuseOption(mount_options, "subtype=")) {
+    fuse_opt_add_arg(mount_options, "-osubtype=cvmfs2");
+  }
+#endif
+
   if (!premounted_ && !DirectoryExists(*mount_point_)) {
     LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
              "Mount point %s does not exist", mount_point_->c_str());
@@ -1223,7 +1235,8 @@ int FuseMain(int argc, char *argv[]) {
     dounmount = true;
     char opts[128];
     snprintf(
-        opts, sizeof(opts), "fd=%i,rootmode=%o,user_id=0,group_id=0%s%s",
+        opts, sizeof(opts),
+        "fd=%i,rootmode=%o,user_id=0,group_id=0%s%s",
         premount_fd, info.st_mode & S_IFMT,
         MatchFuseOption(mount_options, "default_permissions")
             ? ",default_permissions"
@@ -1237,10 +1250,13 @@ int FuseMain(int argc, char *argv[]) {
     if (MatchFuseOption(mount_options, "ro")) {
       flags |= MS_RDONLY;
     }
-    if (mount("cvmfs2", mount_point_->c_str(), "fuse", flags, opts) == -1) {
+    // The subtype goes into the type, as libfuse does it; as a mount option,
+    // kernels before 5.4 reject it
+    if (mount(repository_name_->c_str(), mount_point_->c_str(), "fuse.cvmfs2",
+              flags, opts) == -1) {
       LogCvmfs(kLogCvmfs, kLogStderr | kLogSyslogErr,
-               "Failed to mount -t fuse -o %s cvmfs2 %s (%d)", opts,
-               mount_point_->c_str(), errno);
+               "Failed to mount -t fuse.cvmfs2 -o %s %s %s (%d)", opts,
+               repository_name_->c_str(), mount_point_->c_str(), errno);
       return kFailPermission;
     }
 
@@ -1330,7 +1346,8 @@ int FuseMain(int argc, char *argv[]) {
       }
       if (tokens.size() < i + 3)
         continue;
-      if (tokens[i + 2] != "cvmfs2")
+      // Not the source: an explicit fsname option may override the fqrn
+      if ((tokens[i + 1] != "fuse") && !HasPrefix(tokens[i + 1], "fuse.", false))
         continue;
       loader_exports_->device_id = tokens[2];
       break;
