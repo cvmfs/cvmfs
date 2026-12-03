@@ -7,7 +7,7 @@
 %define sle15 1
 %define dist .sle15
 %endif
-%if 0%{?suse_version} == 1600
+%if 0%{?suse_version} >= 1600 && 0%{?suse_version} < 1699
 %define sle16 1
 %define dist .sle16
 %endif
