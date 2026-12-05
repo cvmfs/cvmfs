@@ -1182,7 +1182,29 @@ open_silent_port() {
   mkfifo $fifo || return 1
   cmd="sudo sh -c \"echo \\\$\\\$ > $fifo; exec $mock\""
   run_background_service $logfile "$cmd" > /dev/null 2>&1 || return $?
-  cat $fifo # return the PID of the `python silent_socket.py`
+  local pid
+  pid=$(cat "$fifo") # return the PID of the `python silent_socket.py`
+  for time_spent in {0..10}; do
+    # check if port is listened / accepts connections
+    # "fuser outputs only the PIDs to stdout, everything else is sent to stderr." - manpage
+    local protocol_lowercase=${protocol,,}
+    local port_pid
+    port_pid=$(fuser "$port"/"$protocol_lowercase")
+    if [[ "$port_pid" == "$pid" ]]; then
+      echo "$pid"
+    fi
+    if [[ "$port_pid" != "" ]]; then
+      echo "Port $port taken by another process $port_pid, bailing out" >&2
+      return 1
+    fi
+    [[ "$port_pid" == "" ]] # assertion
+    # check if background process is still alive
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "Backgrounded process $pid does not exist anymore, bailing out" >&2
+      return 2
+    fi
+    sleep 1
+  done
 }
 
 
