@@ -34,7 +34,7 @@ PLATFORMS=${PLATFORMS:-"
   cc8 cc9 cc10
   debian11 debian12 debian13
   fedora44 fedora45
-  sles15
+  sles15 sles16=opensuse/leap:16.0
   ubuntu2204 ubuntu2404 ubuntu2604 ubuntu2610
 "}
 
