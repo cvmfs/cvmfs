@@ -4,15 +4,57 @@
 
 #include "path_filters/inclusion_spec.h"
 
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "util/logging.h"
 #include "util/posix.h"
 #include "util/string.h"
 
 using namespace catalog;  // NOLINT
+
+
+namespace {
+
+bool HasWildcard(const std::string &glob) {
+  for (size_t i = 0; i < glob.size(); ++i) {
+    if (glob[i] == Pathspec::kEscaper) {
+      ++i;
+    } else if (Pathspec::IsSpecialChar(glob[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // anonymous namespace
+
+
+InclusionSpec::Rule::Rule(const std::string &pattern, bool negation)
+    : pathspec(pattern), is_negation(negation), num_literal(0) {
+  if (!pathspec.IsValid())
+    return;
+
+  const Pathspec::GlobStringSequence &elements =
+      pathspec.GetGlobStringSequence();
+  for (size_t i = 0; i < elements.size(); ++i) {
+    if (!HasWildcard(elements[i]))
+      ++num_literal;
+  }
+
+  if (is_negation || !pathspec.IsAbsolute())
+    return;
+  for (size_t i = 1; i < pattern.size(); ++i) {
+    if (pattern[i] == Pathspec::kEscaper) {
+      ++i;
+    } else if (pattern[i] == Pathspec::kSeparator) {
+      ancestors.push_back(Pathspec(pattern.substr(0, i)));
+    }
+  }
+}
 
 
 InclusionSpec::InclusionSpec() : valid_(false), version_(-1) {}
@@ -86,15 +128,67 @@ bool InclusionSpec::Parse(const std::string &spec) {
     return false;
   }
 
-  // Parse the remaining lines as path rules using RelaxedPathFilter
-  const std::string filter_content = StripVersionLine(spec);
-  if (!filter_.Parse(filter_content)) {
-    LogCvmfs(kLogCvmfs, kLogStderr,
-             "InclusionSpec: failed to parse path rules");
-    return false;
+  rules_.clear();
+  const std::vector<std::string> rule_lines = SplitString(
+      StripVersionLine(spec), '\n');
+  for (size_t i = 0; i < rule_lines.size(); ++i) {
+    if (!ParseRule(rule_lines[i])) {
+      LogCvmfs(kLogCvmfs, kLogStderr,
+               "InclusionSpec: failed to parse path rule '%s'",
+               rule_lines[i].c_str());
+      rules_.clear();
+      return false;
+    }
+  }
+
+  for (size_t i = 0; i < rules_.size(); ++i) {
+    for (size_t j = i + 1; j < rules_.size(); ++j) {
+      if (rules_[i].is_negation != rules_[j].is_negation
+          && rules_[i].pathspec == rules_[j].pathspec) {
+        LogCvmfs(kLogCvmfs, kLogStderr,
+                 "InclusionSpec: path both included and excluded: '%s'",
+                 rules_[i].pathspec.GetGlobString().c_str());
+        rules_.clear();
+        return false;
+      }
+    }
+  }
+
+  // Pathspec compiles its regexes lazily, which would race in the
+  // multithreaded client
+  for (size_t i = 0; i < rules_.size(); ++i) {
+    rules_[i].pathspec.IsMatching("/");
+    rules_[i].pathspec.IsMatchingRelaxed("/");
+    for (size_t j = 0; j < rules_[i].ancestors.size(); ++j)
+      rules_[i].ancestors[j].IsMatching("/");
   }
 
   valid_ = true;
+  return true;
+}
+
+
+bool InclusionSpec::ParseRule(const std::string &line) {
+  std::string rule = Trim(line, true /* trim_newline */);
+  if (rule.empty() || rule[0] == '#')
+    return true;
+
+  bool is_negation = false;
+  if (rule[0] == '!') {
+    is_negation = true;
+    rule = Trim(rule.substr(1));
+  }
+  while (rule.size() > 1 && rule[rule.size() - 1] == Pathspec::kSeparator)
+    rule.erase(rule.size() - 1);
+  if (rule.empty())
+    return false;
+
+  const Rule parsed(rule, is_negation);
+  if (!parsed.pathspec.IsValid()
+      || (!is_negation && !parsed.pathspec.IsAbsolute())) {
+    return false;
+  }
+  rules_.push_back(parsed);
   return true;
 }
 
@@ -103,17 +197,62 @@ bool InclusionSpec::IsExcluded(const std::string &path) const {
   if (!valid_)
     return false;
 
+  std::string normalized = path;
+  while (!normalized.empty()
+         && normalized[normalized.size() - 1] == Pathspec::kSeparator) {
+    normalized.erase(normalized.size() - 1);
+  }
   // Root catalog is never excluded
-  if (path.empty() || path == "/")
+  if (normalized.empty())
     return false;
+  if (normalized[0] != Pathspec::kSeparator)
+    normalized = Pathspec::kSeparator + normalized;
 
-  // The spec is an inclusion list: positive rules mean "include" (replicate)
-  // and ! rules mean "exclude". RelaxedPathFilter::IsMatching returns true if a
-  // path matches a positive rule (including the parents and sub paths of listed
-  // paths) and is not opposed by a negative ! rule.
-  // So IsMatching == true means "this path is in the inclusion set", which we
-  // replicate; everything else is excluded from object replication.
-  return !filter_.IsMatching(path);
+  unsigned depth = 0;
+  for (size_t i = 0; i < normalized.size(); ++i) {
+    if (normalized[i] == Pathspec::kSeparator)
+      ++depth;
+  }
+
+  // Walk from the path up to the top level; the deepest level any rule
+  // matches decides.
+  for (std::string level = normalized; !level.empty();
+       level.erase(level.find_last_of(Pathspec::kSeparator))) {
+    const Rule *decisive = NULL;
+    for (size_t i = 0; i < rules_.size(); ++i) {
+      const Rule &rule = rules_[i];
+      const bool matches = rule.pathspec.IsAbsolute()
+                               ? rule.pathspec.IsMatching(level)
+                               : rule.pathspec.IsMatchingRelaxed(level);
+      if (!matches)
+        continue;
+      if (decisive == NULL || rule.num_literal > decisive->num_literal
+          || (rule.num_literal == decisive->num_literal && rule.is_negation)) {
+        decisive = &rule;
+      }
+    }
+    if (decisive != NULL) {
+      if (!decisive->is_negation)
+        return false;
+      break;
+    }
+  }
+
+  return !IsOnTheWayToInclusion(normalized, depth);
+}
+
+
+bool InclusionSpec::IsOnTheWayToInclusion(const std::string &path,
+                                          unsigned depth) const {
+  assert(depth > 0);
+  for (size_t i = 0; i < rules_.size(); ++i) {
+    const Rule &rule = rules_[i];
+    if (rule.ancestors.size() >= depth
+        && rule.ancestors[depth - 1].IsMatching(path)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 

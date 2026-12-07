@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Create repository with a server-side proxy"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -42,6 +42,7 @@ EOF
   # CentOS 9
   # Fedora 43
   sudo a2enmod proxy || true
+  sudo a2enmod proxy_http || true
 
   apache_switch off > /dev/null
   apache_switch on  > /dev/null
