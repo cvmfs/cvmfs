@@ -2654,8 +2654,11 @@ await_gateway_port_listened() {
   # Wait for the gateway to be ready: `status` only confirms the VM is up,
   # not that the HTTP listener on :4929 is accepting connections.  Probe the
   # API endpoint directly so callers of acquire-lease don't race startup.
-  if ! curl -v -f --retry 30 --retry-max-time 30 --retry-connrefused -o /dev/null -m 2 http://localhost:4929/api/v1/repos; then
+  if ! time curl -v -f --retry 30 --retry-max-time 30 --retry-connrefused -o /dev/null -m 2 http://localhost:4929/api/v1/repos; then
       echo "Gateway failed to become ready within 30 seconds" >&2
+      sudo fuser 4929/tcp || :
+      sudo pgrep cvmfs_gateway || :
+      sudo systemctl status --no-pager --full cvmfs-gateway@root || :
       return 1
   fi
 }
