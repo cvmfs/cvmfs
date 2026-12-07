@@ -78,7 +78,7 @@ cmake -DCMAKE_INSTALL_PREFIX:PATH=$CVMFS_INSTALL_PREFIX          \
 make -j $(get_number_of_cpu_cores)
 
 # Allowed: macFUSE, which the user installs, and OpenSSL, which is still found
-# on the build host (find_package(OpenSSL))
+# on the build host (find_package(OpenSSL)) and bundled below
 for f in cvmfs/cvmfs2 cvmfs/libcvmfs_*.dylib; do
   [ -L $f ] && continue
   deps=$(otool -L $f | awk 'NR > 1 {print $1}' \
@@ -95,6 +95,52 @@ echo "creating package: $cvmfs_build_tag"
 
 echo "Installing cvmfs to $pkg_install_dir ..."
 make install DESTDIR=$pkg_install_dir || die "failed to install"
+
+# Bundle OpenSSL into lib/cvmfs: the pkg must work without Homebrew, and a
+# separate directory keeps it from clashing with an Intel Homebrew in /usr/local
+echo "bundling OpenSSL ..."
+pkg_root=${pkg_install_dir}/${CVMFS_INSTALL_PREFIX}
+bundle_dir=lib/cvmfs
+mkdir -p $pkg_root/$bundle_dir
+macho_files() {
+  find $pkg_root -type f | while read f; do
+    file -b "$f" | grep -q '^Mach-O' && echo "$f"
+  done
+}
+modified=
+changed=1
+while [ $changed -eq 1 ]; do
+  changed=0
+  for f in $(macho_files); do
+    for dep in $(otool -L $f | awk 'NR > 1 {print $1}' | grep '/openssl' || true); do
+      dst=$CVMFS_INSTALL_PREFIX/$bundle_dir/$(basename $dep)
+      [ "$dep" = "$dst" ] && continue
+      if [ ! -e $pkg_root/$bundle_dir/$(basename $dep) ]; then
+        [ -e $dep ] || die "cannot find $dep (from $f)"
+        cp -L $dep $pkg_root/$bundle_dir/
+        chmod 0755 $pkg_root/$bundle_dir/$(basename $dep)
+        install_name_tool -id $dst $pkg_root/$bundle_dir/$(basename $dep)
+        modified="$modified $pkg_root/$bundle_dir/$(basename $dep)"
+      fi
+      install_name_tool -change $dep $dst $f
+      modified="$modified $f"
+      changed=1
+    done
+  done
+done
+# install_name_tool invalidates the signature, unsigned arm64 code is killed
+for f in $(echo $modified | tr ' ' '\n' | sort -u); do
+  codesign --force --sign - $f
+done
+for f in $(macho_files); do
+  deps=$(otool -L $f | awk 'NR > 1 {print $1}' \
+         | grep -v -e '^/usr/lib/' -e '^/System/' -e '^@rpath/libcvmfs_' \
+                   -e "^$CVMFS_INSTALL_PREFIX/lib/libcvmfs_" \
+                   -e "^$CVMFS_INSTALL_PREFIX/lib/libfuse" \
+                   -e "^$CVMFS_INSTALL_PREFIX/$bundle_dir/" || true)
+  [ -z "$deps" ] || die "${f#$pkg_root/} has unbundled runtime dependencies: $deps"
+done
+echo "bundled: $(ls $pkg_root/$bundle_dir | tr '\n' ' ')"
 
 echo "packaging up CernVM-FS ${cvmfs_version}..."
 cvmfs_package="${pkg_build_dir}/${cvmfs_build_tag}-core.pkg"
