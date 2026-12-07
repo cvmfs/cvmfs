@@ -160,6 +160,34 @@ TEST(T_SpecTreeStandalone, InclusionAfterDeepExclusion) {
 }
 
 
+// A plain exclusion of a directory cannot be undone by a later inclusion
+// below it, and it also drops an earlier inclusion below it.
+TEST(T_SpecTreeStandalone, InclusionBelowExcludedDirectory) {
+  const std::string spec_file = "./cvmfs-spec-tree-incl-below-excl.spec.txt";
+  const std::string content = "/a/b/c/d\n"
+                              "!/a/b\n"
+                              "/a/b/c/e\n";
+  ASSERT_TRUE(SafeWriteToFile(content, spec_file, 0600));
+
+  SpecTree *specs = SpecTree::Create(spec_file);
+  ASSERT_TRUE(specs != NULL);
+
+  EXPECT_TRUE(specs->IsMatching("/a"));
+  EXPECT_FALSE(specs->IsMatching("/a/b"));
+  EXPECT_FALSE(specs->IsMatching("/a/b/c"));
+  EXPECT_FALSE(specs->IsMatching("/a/b/c/d"));
+  EXPECT_FALSE(specs->IsMatching("/a/b/c/e"));
+
+  size_t listLen = 0;
+  char **dirList = NULL;
+  EXPECT_EQ(-1, specs->ListDir("/a/b", &dirList, &listLen));
+  EXPECT_EQ(-1, specs->ListDir("/a/b/c", &dirList, &listLen));
+
+  delete specs;
+  unlink(spec_file.c_str());
+}
+
+
 TEST_F(T_SpecTree, CheckListings) {
   size_t listLen = 0;
   char **dirList = NULL;
