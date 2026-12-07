@@ -20,7 +20,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cachedeb-restore
         with:
-          path: /tmp/cvmfs-build-deps_2.1.0_all.deb
+          path: /tmp/cvmfs-build-deps.deb
           key: ${{ runner.os }}-${{ hashFiles('**/packaging/debian/cvmfs/control') }}
       - name: Generate build-dep metapackage
         if: steps.cachedeb-restore.outputs.cache-hit != 'true'
@@ -28,17 +28,17 @@ jobs:
           sudo apt-get -y update
           sudo apt-get install -y devscripts equivs
           mk-build-deps ./packaging/debian/cvmfs/control
-          mv cvmfs-build-deps_2.1.0_all.deb /tmp
+          mv cvmfs-build-deps_*_all.deb /tmp/cvmfs-build-deps.deb
       - uses: actions/cache/save@v4
         if: steps.cachedeb-restore.outputs.cache-hit != 'true'
         id: cachedeb-save
         with:
-          path: /tmp/cvmfs-build-deps_2.1.0_all.deb
+          path: /tmp/cvmfs-build-deps.deb
           key: ${{ runner.os }}-${{ hashFiles('**/packaging/debian/cvmfs/control') }}
       - name: Install build dependencies
         run: |
           sudo apt-get -y update
-          sudo apt-get install -y /tmp/cvmfs-build-deps_2.1.0_all.deb
+          sudo apt-get install -y /tmp/cvmfs-build-deps.deb
       - name: Hash Externals
         id: get-externals-hash
         run: |

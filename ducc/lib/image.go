@@ -1,7 +1,6 @@
 package lib
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -945,7 +944,7 @@ func (d *downloadedLayer) IngestIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo
 	logger = l.Ensure(logger)
 	layerDigest := strings.Split(d.Name, ":")[1]
 	layerPath := cvmfs.LayerRootfsPath(CVMFSRepo, layerDigest)
-	if _, err := os.Stat(layerPath); err == nil {
+	if _, err := cvmfs.RepoStat(layerPath); err == nil {
 		// the layer already exists
 		return nil
 	}
@@ -956,6 +955,11 @@ func (d *downloadedLayer) IngestIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo
 		return err
 	}
 	ingestPath := cvmfs.TrimCVMFSRepoPrefix(layerPath)
+	if err := cvmfs.EnsureDirectoryWithLogger(logger, CVMFSRepo, filepath.Dir(ingestPath)); err != nil {
+		logger.WithFields(log.Fields{"layer": d.Name, "error": err}).
+			Error("Error creating the layer directory")
+		return err
+	}
 
 	err := cvmfs.IngestWithLogger(logger, CVMFSRepo, d.Path,
 		"--catalog", "-t", "-",
@@ -1029,6 +1033,10 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
+
+	var downloadErrMu sync.Mutex
+	var downloadErr error
+
 	// at this point we iterate each layer and we download it.
 	for _, layer := range manifest.Layers {
 		if layer.MediaType == "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip" {
@@ -1050,7 +1058,7 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 			layerPath := cvmfs.LayerRootfsPath(CVMFSRepo, layerDigest)
 			layerLogger := logger.WithField("layer", layer.Digest)
 			if !forceDownload {
-				if _, err := os.Stat(layerPath); err == nil {
+				if _, err := cvmfs.RepoStat(layerPath); err == nil {
 					layerLogger.Trace("Skipping download of layer, already exists")
 					return
 				}
@@ -1063,6 +1071,11 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 			if err != nil {
 				layerLogger.WithField("error", err).Error("Error in downloading a layer")
 				toSend.Close()
+				downloadErrMu.Lock()
+				if downloadErr == nil {
+					downloadErr = fmt.Errorf("error downloading layer %s: %w", layer.Digest, err)
+				}
+				downloadErrMu.Unlock()
 				return
 			}
 			select {
@@ -1091,6 +1104,11 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 
 	// we wait here to make sure that the channel is populated
 	wg.Wait()
+	// A layer that failed to download must fail the conversion, otherwise the
+	// image metadata is published for an image whose layers are missing.
+	if downloadErr != nil {
+		return downloadErr
+	}
 	select {
 	case err := <-errorChannel:
 		return err
@@ -1136,14 +1154,14 @@ func (img *Image) downloadLayerWithLogger(logger *log.Entry, layer da.Layer, tok
 		}
 
 		if 200 <= resp.StatusCode && resp.StatusCode < 300 {
-			gread, errG := gzip.NewReader(resp.Body)
-			if errG != nil {
-				err = errG
-				logger.WithField("error", err).Warning("Error in creating the zip to unzip the layer")
+			layerStream, errD := decompressLayer(resp.Body)
+			if errD != nil {
+				err = errD
+				logger.WithField("error", err).Warning("Error in creating the reader to decompress the layer")
 				resp.Body.Close()
 				continue
 			}
-			path := NewReadAndHash(gread)
+			path := NewReadAndHash(layerStream)
 			toSend = newDownloadedLayer(layer.Digest, path)
 			return toSend, nil
 		} else {
