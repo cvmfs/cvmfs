@@ -88,41 +88,10 @@ The essential point for threading: a cold open occupies one FUSE worker for its
 whole duration, and that worker spends the network transfer blocked on a queue
 that the single download thread fills.
 
+In a warm cache scenario, the `dentry` is already cached so there is no `cvmfs_lookup()` involved.
+Moreover, There is not need to involve the `DownloadManager` since `Fetcher::Fetch()` will be a hit and `PosixCacheManager::Open` will return the file descriptor for the file already present.
 
-## 4. Private Cache: Warm Open
-
-![Threads involved in a warm open with a private cache](figures/open-threads-warm.svg)
-
-1. **Application.** The process opens the same file again.
-
-2. **Kernel path walk.** The directory entries from the earlier lookups are
-   still valid in the kernel, so no `FUSE_LOOKUP` is sent. The kernel goes
-   straight to `FUSE_OPEN`.
-
-3. **`cvmfs_open()`.** The path cache and the inode cache both answer, so the
-   catalog is not queried. `PageCacheTracker::Open` runs as before.
-   `Fetcher::Fetch` asks the cache manager for the object, and
-   `PosixCacheManager::Open` finds it and returns a file descriptor. The
-   release of the first open had closed the descriptor, so `FdRefcountMgr::Open`
-   opens the cached file again and starts a new count at 1. The worker replies
-   immediately.
-
-4. **Release.** As in the cold case.
-
-The download thread is never woken and the server is not contacted. The whole
-request is handled by one FUSE worker.
-
-If the kernel has dropped the directory entries in the meantime (the cache
-timeout expired, or memory pressure), the lookups of the cold case come back
-while the content is still served from the cache.
-
-
-## 5. Shared Cache: Cold Open
-
-![Threads involved in a cold open with a shared cache](figures/open-threads-shared-cold.svg)
-
-Steps 1 to 8 are the same as with a private cache (section 3). The difference
-starts when the downloaded object is committed.
+For the case of a cold open on a shared cache, things only differ after the decompression of the object:
 
 9. **`cvmfs_open()` commits.** As before, the worker flushes the temporary
    file (`OpenFromTxn`) and renames it into the cache (`CommitTxn`). With a
@@ -150,54 +119,3 @@ starts when the downloaded object is committed.
 The essential point for threading: the cache manager is told about the new
 object, but the open does not wait for it. The cache database lags behind the
 cache directory by up to one buffer of commands.
-
-
-## 6. Shared Cache: Warm Open
-
-![Threads involved in a warm open with a shared cache](figures/open-threads-shared-warm.svg)
-
-1. **Application.** The process opens the same file again.
-
-2. **Kernel path walk.** No lookups, as with a private cache.
-
-3. **`cvmfs_open()`.** The in-memory caches answer, and
-   `PosixCacheManager::Open` finds the object and returns a file descriptor.
-   With a quota limit, the cache manager is told that the object was used:
-   `PosixQuotaManager::Touch` writes one `kTouch` command with the content
-   hash onto the FIFO and returns without waiting.
-
-4. **Worker and cache manager work concurrently.** The worker replies to the
-   kernel. The cache manager reads the command and buffers it.
-
-5. **Release.** As with a private cache.
-
-6. **The cache manager applies the buffer.** `ProcessCommandBunch` gives the
-   object a new sequence number. Objects with the lowest sequence numbers are
-   evicted first, so the touch moves the object to the back of that queue.
-
-Unlike the private cache, a warm open is no longer confined to one FUSE
-worker: every open of a cached file sends one command to the cache manager.
-The download thread and the server are still not involved.
-
-
-## 7. Variations Not Shown
-
-The traces cover a regular, non-chunked file. The chain differs in these
-cases:
-
-- **Chunked files.** `cvmfs_open()` does not download anything. It registers
-  the chunk list and replies; the chunks are fetched on `read()`.
-- **External files.** The fetch goes through the external fetcher and the
-  second download thread.
-- **Overlapping opens of the same file.** In the recorded runs each open is
-  released before the next one, so the open count in `FdRefcountMgr` only
-  moves between 0 and 1. If a file is opened while an earlier open of the same
-  content is still active, `FdRefcountMgr::Open` returns the existing
-  descriptor and raises the count instead of opening the file again, and the
-  descriptor is closed only when the last of them is released. This was not
-  recorded; the statement comes from the source.
-- **Private cache with a quota limit.** The insert and touch commands of
-  sections 5 and 6 are sent in the same way, over a pipe instead of a FIFO.
-  The receiver, `PosixQuotaManager::MainCommandServer`, runs as one more
-  thread of the client instead of a separate process. This combination was not
-  recorded; the statement comes from the source.
