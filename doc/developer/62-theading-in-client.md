@@ -1,31 +1,16 @@
 # Threads in the client of CVMFS
 
-This page is meant to provide a reference for the architecture of CVMFS client with respect to how different entities are mapped to threads and how do those threads and entities communicate with each other.
-This document is woven around traces obtained using [uftrace](61-profiling-with-uftrace.md) on the most basic operation on the client side: `open()`.
-For the tracing of those operations we used a test repository `test.cern.ch` which included small regular (unchunked files), served by a local Apache server.
-The results of those traces are visualized in the [figures](doc/developer/figures) included and cover the cross product of two basic configurations: a shared vs a private cache and a cold vs a warm open.
-
-This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
+This page is meant to provide a reference for the architecture of CVMFS client with respect to how different entities are mapped to threads and how those threads and entities communicate with each other.
+To make this architecture document more understandable and grounded we will build it around traces obtained using [uftrace](61-profiling-with-uftrace.md) of different operations which exhibit the various entities of the client, until we obtain a complete view.
 
 > **_NOTE_** &nbsp;
 > The figures show the *order* of actions. Vertical distance is not time.
 
-## 2. Threads of the Client
+## 1. Threads of the Client on `open()`
+This first part is woven around `open()`, in four different scenarios which are the cross product of: a shared vs a private cache and a cold vs a warm open.
+For the tracing of those operations we used a test repository `test.cern.ch` which included small regular (unchunked files), served by a local Apache server.
+The results of those traces are visualized in the [figures](doc/developer/figures) included and cover This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
 
-A mounted client has the following threads. Only the first two rows take part
-in an open.
-
-| Thread | Entry function | Part in `open()` |
-|--|--|--|
-| FUSE workers | libfuse thread pool, calling `loader::stub_<op>` | serve the lookup, open and release requests |
-| Download thread | `download::DownloadManager::MainDownload` | performs the HTTP transfer on a cold open |
-| Download thread for external data | `download::DownloadManager::MainDownload` | none |
-| Main thread | `main`, then the libfuse session loop | none, it only manages the worker pool |
-| Invalidator | `FuseInvalidator::MainInvalidator` | none |
-| Dentry cleaner | `glue::DentryTracker::MainCleaner` | none |
-| Talk responder | `TalkManager::MainResponder` | none |
-| Loader talk | `loader::loader_talk::MainTalk` | none |
-| Watchdog listener | `Watchdog::MainWatchdogListener` | none |
 
 libfuse hands each request to any idle worker. Consecutive requests that belong
 to the same `open()` system call therefore usually run on different workers.
