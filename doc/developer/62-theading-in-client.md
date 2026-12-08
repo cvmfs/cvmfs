@@ -1,7 +1,10 @@
-# Threads Involved in Opening a File
+# Threads Involved in Opening a File (Private Cache)
 
 This page follows a single `open()` on a CernVM-FS mount through the client and
-shows which thread does what, and in which order. It covers two scenarios:
+shows which thread does what, and in which order. Everything here applies to a
+client with a private cache and no quota limit (`CVMFS_SHARED_CACHE=no`,
+`CVMFS_QUOTA_LIMIT=-1`), which is not the packaged default. It covers two
+scenarios:
 
 - **Cold open**: the file content is not in the local cache and has to be
   downloaded.
@@ -69,10 +72,11 @@ CVMFS_AUTO_UPDATE=no
 EOF
 ```
 
-`CVMFS_SHARED_CACHE=no` and `CVMFS_QUOTA_LIMIT=-1` keep the whole open path
-inside one process. With the packaged defaults (shared cache, quota limit) the
-cache manager runs as a separate `cvmfs2` process and is told about every new
-object; that interaction is not part of the traces below.
+With these settings the cache manager is not a thread. It is an object
+(`PosixCacheManager`) whose methods run on whichever FUSE worker calls them,
+and `CVMFS_QUOTA_LIMIT=-1` selects a quota manager that does nothing
+(`NoopQuotaManager`). The whole open path therefore stays on the threads shown
+in the figures. Section 5 lists what a quota limit adds.
 
 ### 1.3 Record
 
@@ -270,5 +274,10 @@ differs in these cases:
   the chunk list and replies; the chunks are fetched on `read()`.
 - **External files.** The fetch goes through the external fetcher and the
   second download thread.
-- **Shared cache with a quota limit.** Committing a new object additionally
-  informs the cache manager process.
+- **Quota limit.** With `CVMFS_QUOTA_LIMIT` set, `CommitTxn` additionally
+  reports the new object to the quota manager by writing a command to a pipe.
+  The receiver is `PosixQuotaManager::MainCommandServer`, which keeps the
+  cache database and evicts objects. With a private cache it runs as one more
+  thread of the client; with a shared cache (the packaged default) it runs in
+  a separate `cvmfs2 __cachemgr__` process that all mounts share. The worker
+  does not wait for it.
