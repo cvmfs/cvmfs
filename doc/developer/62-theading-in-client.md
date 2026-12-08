@@ -1,0 +1,274 @@
+# Threads Involved in Opening a File
+
+This page follows a single `open()` on a CernVM-FS mount through the client and
+shows which thread does what, and in which order. It covers two scenarios:
+
+- **Cold open**: the file content is not in the local cache and has to be
+  downloaded.
+- **Warm open**: the same file is opened again and is served from the cache.
+
+The chain of actions was recorded with
+[uftrace](61-profiling-with-uftrace.md) on an instrumented `cvmfs2`. The first
+part of this page explains that setup so the traces can be reproduced; the
+second part walks through each scenario.
+
+> **_NOTE_** &nbsp;
+> The figures show the *order* of actions. Vertical distance is not time.
+
+
+## 1. Setup
+
+Nothing here needs root: the client is mounted privately with `fusermount3`
+and runs from the build tree.
+
+### 1.1 Instrumented client
+
+Build uftrace (v0.20 or newer) as described in
+[Function-level Profiling with uftrace](61-profiling-with-uftrace.md), then
+build a client with `-pg` instrumentation in its own build directory:
+
+```bash
+mkdir build-uftrace && cd build-uftrace
+cmake -DENABLE_UFTRACE=ON \
+      -DBUILD_SERVER=OFF -DBUILD_RECEIVER=OFF -DBUILD_UNITTESTS=OFF \
+      -DBUILD_LIBCVMFS=OFF -DBUILD_LIBCVMFS_CACHE=OFF ../
+make -j$(nproc)
+```
+
+The client consists of three pieces, and all of them appear in the trace:
+
+| Binary | Role | Namespace in the trace |
+|--|--|--|
+| `cvmfs2` | small executable that loads the stub | `stub::` |
+| `libcvmfs_fuse3_stub.so` | loader: mounts, owns the FUSE session, forwards each callback | `loader::` |
+| `libcvmfs_fuse3.so` | the file system itself | `cvmfs::`, `catalog::`, `download::`, ... |
+
+Every FUSE request therefore enters through a `loader::stub_<op>` wrapper,
+which calls the matching `cvmfs::cvmfs_<op>` function.
+
+### 1.2 Private mount
+
+Any repository works. The example uses a repository served from the same
+machine (see [Setup CVMFS Server](40-setup-cvmfs-server.md)), which keeps the
+network out of the picture.
+
+```bash
+W=$PWD/trace-open               # working directory for this experiment
+mkdir -p $W/cache $W/mnt
+
+cat > $W/private.conf <<EOF
+CVMFS_CACHE_BASE=$W/cache
+CVMFS_RELOAD_SOCKETS=$W/cache
+CVMFS_SERVER_URL=http://localhost/cvmfs/test.cern.ch
+CVMFS_HTTP_PROXY=DIRECT
+CVMFS_PUBLIC_KEY=/etc/cvmfs/keys/test.cern.ch.pub
+CVMFS_SHARED_CACHE=no
+CVMFS_QUOTA_LIMIT=-1
+CVMFS_CLAIM_OWNERSHIP=yes
+CVMFS_AUTO_UPDATE=no
+EOF
+```
+
+`CVMFS_SHARED_CACHE=no` and `CVMFS_QUOTA_LIMIT=-1` keep the whole open path
+inside one process. With the packaged defaults (shared cache, quota limit) the
+cache manager runs as a separate `cvmfs2` process and is told about every new
+object; that interaction is not part of the traces below.
+
+### 1.3 Record
+
+Start the client under uftrace in the foreground, open a file twice, unmount.
+Unmounting ends the client and with it the recording.
+
+```bash
+B=/path/to/build-uftrace/cvmfs
+
+rm -rf $W/cache/* $W/uftrace.data      # empty cache: the first open is cold
+
+DEBUGINFOD_URLS= CVMFS_LIBRARY_PATH=$B \
+LD_PRELOAD=$B/libcvmfs_util.so:$B/libcvmfs_crypto.so:$B/libcvmfs_fuse3_stub.so:$B/libcvmfs_fuse3.so \
+  uftrace record --no-event -d $W/uftrace.data \
+  $B/cvmfs2 -f -o config=$W/private.conf test.cern.ch $W/mnt &
+
+until mountpoint -q $W/mnt; do sleep 0.5; done; sleep 2
+
+# open(2) followed by close(2), nothing else; dir/file stands for any regular
+# file one directory below the repository root
+OPENER='import os,sys; os.close(os.open(sys.argv[1], os.O_RDONLY))'
+python3 -c "$OPENER" $W/mnt/dir/file     # cold
+sleep 1
+python3 -c "$OPENER" $W/mnt/dir/file     # warm
+
+fusermount3 -u $W/mnt
+wait
+```
+
+The invocation differs from the server recipe on the uftrace page in three
+ways:
+
+| Setting | Why |
+|--|--|
+| `CVMFS_LIBRARY_PATH=$B` | makes the loader pick up the instrumented libraries from the build tree instead of `/usr/lib` |
+| `LD_PRELOAD` of the four CernVM-FS libraries | `cvmfs2` loads them with `dlopen()`. uftrace registers a `dlopen()`ed library but not the libraries it depends on, so functions from `libcvmfs_util` and `libcvmfs_crypto` show up as raw addresses. In addition, `uftrace replay -F <function>` cannot filter on symbols of libraries that were only `dlopen()`ed. Preloading puts all four into the initial module map and fixes both |
+| no `--estimate-return` | the client open path records correctly with exact return hooks. With `--estimate-return` the nesting and durations of the FUSE callbacks come out wrong |
+
+### 1.4 Inspect
+
+Function names must be fully qualified when used as a filter.
+
+```bash
+# The FUSE callbacks in the order they were served, with the serving thread
+uftrace replay -d $W/uftrace.data -D 1 -F '^loader::stub_' -f time,tid
+
+# The call tree of the open handler
+uftrace replay -d $W/uftrace.data -F 'cvmfs::cvmfs_open'
+
+# The same, without standard library and string helper noise
+uftrace replay -d $W/uftrace.data -F 'cvmfs::cvmfs_open' \
+    -N '^std::' -N '^ShortString::' -N 'shash::Digest::Hex::operator.*'
+
+# Everything all threads did in a time window
+# (take the timestamps from the first command)
+uftrace replay -d $W/uftrace.data -r <start>~<end> -f time,tid
+```
+
+The last form is what reveals the hand-over between threads: the FUSE worker
+and the download thread have separate call trees, and only the common time
+window puts them side by side.
+
+SQLite, libcurl, libfuse and the kernel are not instrumented. They appear as
+time spent inside the CernVM-FS function that calls them.
+
+
+## 2. Threads of the Client
+
+A mounted client has the following threads. Only the first two rows take part
+in an open.
+
+| Thread | Entry function | Part in `open()` |
+|--|--|--|
+| FUSE workers | libfuse thread pool, calling `loader::stub_<op>` | serve the lookup, open and release requests |
+| Download thread | `download::DownloadManager::MainDownload` | performs the HTTP transfer on a cold open |
+| Download thread for external data | `download::DownloadManager::MainDownload` | none |
+| Main thread | `main`, then the libfuse session loop | none, it only manages the worker pool |
+| Invalidator | `FuseInvalidator::MainInvalidator` | none |
+| Dentry cleaner | `glue::DentryTracker::MainCleaner` | none |
+| Talk responder | `TalkManager::MainResponder` | none |
+| Loader talk | `loader::loader_talk::MainTalk` | none |
+| Watchdog listener | `Watchdog::MainWatchdogListener` | none |
+
+libfuse hands each request to any idle worker. Consecutive requests that belong
+to the same `open()` system call therefore usually run on different workers.
+The worker numbers in the figures are the ones observed in one run and carry
+no meaning beyond that.
+
+
+## 3. Cold Open
+
+![Threads involved in a cold open](figures/open-threads-cold.svg)
+
+The numbers match the figure.
+
+1. **Application.** The process calls `open()` and blocks until the kernel has
+   an answer.
+
+2. **Kernel path walk.** The kernel resolves the path one component at a time.
+   It has no cached directory entry for the directory or for the file, so it
+   sends one `FUSE_LOOKUP` request for each.
+
+3. **`cvmfs_lookup()` for the directory.** A worker translates the parent inode
+   into a path (`GetPathForInode`) and looks up the directory entry for the
+   child (`GetDirentForPath`). The in-memory caches have no entry yet, so
+   `AbstractCatalogManager::LookupPath` queries the SQLite catalog. The inode
+   is registered in the inode tracker (`InodeTracker::VfsGet`) because the
+   kernel now holds a reference to it. The reply tells the kernel how long it
+   may cache the entry.
+
+4. **`cvmfs_lookup()` for the file.** The same steps, usually on another
+   worker.
+
+5. **`cvmfs_open()` starts.** A worker resolves the inode back to a path and a
+   directory entry. The lookups filled the path-keyed cache but not the
+   inode-keyed one, so the catalog is queried once more.
+   `PageCacheTracker::Open` decides whether the kernel may keep page cache
+   content it already has for this inode. `Fetcher::Fetch` then asks the cache
+   manager for the object by its content hash, and `PosixCacheManager::Open`
+   reports a miss. The worker opens a cache transaction (`StartTxn`, a
+   temporary file in the cache directory) and calls `DownloadManager::Fetch`,
+   which writes a pointer to the job description onto the jobs pipe and blocks
+   in `Tube::PopFront`.
+
+6. **Download thread starts the transfer.** The download thread sits in
+   `poll()` on the jobs pipe and its sockets. It wakes up, takes a curl handle
+   (`AcquireCurlHandle`), prepares the request (`InitializeRequest`,
+   `SetUrlOptions`: proxy, host and URL) and hands it to libcurl, which sends
+   the HTTP request.
+
+7. **Download thread receives.** libcurl calls back for every header line
+   (`CallbackCurlHeader`) and for every piece of the body (`CallbackCurlData`).
+   The data callback updates the running content hash and puts the still
+   compressed data into the job's `Tube`. It does not decompress and does not
+   write to disk.
+
+8. **Both threads work concurrently.** The worker wakes up with the data,
+   decompresses it (`zlib::DecompressZStream2Sink`) and writes the result into
+   the temporary file, then waits for the next element. Decompression runs on
+   the worker on purpose, so that concurrent opens do not queue behind the
+   single download thread. Meanwhile the download thread finishes the transfer:
+   `VerifyAndFinalize` completes the hash and compares it with the expected
+   content hash, the curl handle is released, and a stop marker goes into the
+   `Tube` together with the result code on the job's result pipe.
+
+9. **`cvmfs_open()` completes.** The worker sees the stop marker and reads the
+   result. `OpenFromTxn` flushes the temporary file and yields a file
+   descriptor, and `CommitTxn` renames the file to its final place in the
+   cache. `SignalWaitingThreads` passes the result to any other worker that
+   asked for the same object in the meantime; such workers wait instead of
+   starting a second download. The worker replies with `fuse_reply_open`, and
+   the kernel returns the file descriptor to the application.
+
+10. **Release.** When the application closes the file, the kernel sends
+    `FUSE_RELEASE`. `cvmfs_release()` updates the page cache tracker and closes
+    the descriptor in the cache manager.
+
+The essential point for threading: a cold open occupies one FUSE worker for its
+whole duration, and that worker spends the network transfer blocked on a queue
+that the single download thread fills.
+
+
+## 4. Warm Open
+
+![Threads involved in a warm open](figures/open-threads-warm.svg)
+
+1. **Application.** The process opens the same file again.
+
+2. **Kernel path walk.** The directory entries from the earlier lookups are
+   still valid in the kernel, so no `FUSE_LOOKUP` is sent. The kernel goes
+   straight to `FUSE_OPEN`.
+
+3. **`cvmfs_open()`.** The path cache and the inode cache both answer, so the
+   catalog is not queried. `PageCacheTracker::Open` runs as before.
+   `Fetcher::Fetch` asks the cache manager for the object, and
+   `PosixCacheManager::Open` finds it and returns a file descriptor. The worker
+   replies immediately.
+
+4. **Release.** As in the cold case.
+
+The download thread is never woken and the server is not contacted. The whole
+request is handled by one FUSE worker.
+
+If the kernel has dropped the directory entries in the meantime (the cache
+timeout expired, or memory pressure), the lookups of the cold case come back
+while the content is still served from the cache.
+
+
+## 5. Variations Not Shown
+
+The traces cover a regular, non-chunked file with a private cache. The chain
+differs in these cases:
+
+- **Chunked files.** `cvmfs_open()` does not download anything. It registers
+  the chunk list and replies; the chunks are fetched on `read()`.
+- **External files.** The fetch goes through the external fetcher and the
+  second download thread.
+- **Shared cache with a quota limit.** Committing a new object additionally
+  informs the cache manager process.
