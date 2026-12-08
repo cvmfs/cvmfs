@@ -1,4 +1,4 @@
-# Threads Involved in Opening a File
+# Threads in the client of CVMFS
 
 This page is meant to provide a reference for the architecture of CVMFS client with respect to how different entities are mapped to threads and how do those threads and entities communicate with each other.
 This document is woven around traces obtained using [uftrace](61-profiling-with-uftrace.md) on the most basic operation on the client side: `open()`.
