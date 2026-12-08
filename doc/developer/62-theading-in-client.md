@@ -25,6 +25,25 @@ second part walks through each scenario.
 > **_NOTE_** &nbsp;
 > The figures show the *order* of actions. Vertical distance is not time.
 
+The recordings were made under these conditions:
+
+| Item | Details |
+|--|--|
+| Repository | `test.cern.ch`, a test repository whose stratum 0 runs on the same machine and is served by Apache at `http://localhost/cvmfs/test.cern.ch`. Revision 3, a single (root) catalog, no nested catalogs |
+| Repository content | 61 small regular files, 1409 bytes in total: `bad` in the root directory and `good/1` to `good/60` |
+| File opened | `good/1`: 22 bytes, stored as one zlib-compressed object (not chunked, not external). The figures and commands call it `dir/file` |
+| Access | `open(O_RDONLY)` directly followed by `close()`, without reading. Done twice on the same mount, one second apart: the first open is the cold case, the second the warm case |
+| Cache | empty cache directory at mount time, one recording per cache configuration |
+| Network | direct connection to the server, no proxy |
+| Client | built from this source tree (version 2.15.0) with `-pg`, mounted by an unprivileged user through `fusermount3` and run in the foreground |
+| System | Ubuntu 24.04, Linux 7.0.0, libfuse 3.14.0, uftrace 0.20 |
+
+Because the file is so small, its content arrives in a single piece. For a
+larger file the receive and decompress steps of the cold open repeat once per
+piece of data; the order of the other steps does not change. The path has two
+components below the mount point, which is why the cold open shows exactly two
+lookups.
+
 
 ## 1. Setup
 
@@ -261,7 +280,10 @@ The numbers match the figure.
 
 9. **`cvmfs_open()` completes.** The worker sees the stop marker and reads the
    result. `OpenFromTxn` flushes the temporary file and yields a file
-   descriptor, and `CommitTxn` renames the file to its final place in the
+   descriptor. The descriptor comes from `FdRefcountMgr`, which keeps one
+   read-only descriptor per cached object together with an open count; this
+   open creates the entry with a count of 1 (the *refcount* marker in the
+   figure). `CommitTxn` then renames the file to its final place in the
    cache. `SignalWaitingThreads` passes the result to any other worker that
    asked for the same object in the meantime; such workers wait instead of
    starting a second download. The worker replies with `fuse_reply_open`, and
@@ -269,7 +291,9 @@ The numbers match the figure.
 
 10. **Release.** When the application closes the file, the kernel sends
     `FUSE_RELEASE`. `cvmfs_release()` updates the page cache tracker and closes
-    the descriptor in the cache manager.
+    the descriptor in the cache manager. `FdRefcountMgr::Close` lowers the
+    count from 1 to 0, so the descriptor is really closed and its entry
+    removed.
 
 The essential point for threading: a cold open occupies one FUSE worker for its
 whole duration, and that worker spends the network transfer blocked on a queue
@@ -289,8 +313,10 @@ that the single download thread fills.
 3. **`cvmfs_open()`.** The path cache and the inode cache both answer, so the
    catalog is not queried. `PageCacheTracker::Open` runs as before.
    `Fetcher::Fetch` asks the cache manager for the object, and
-   `PosixCacheManager::Open` finds it and returns a file descriptor. The worker
-   replies immediately.
+   `PosixCacheManager::Open` finds it and returns a file descriptor. The
+   release of the first open had closed the descriptor, so `FdRefcountMgr::Open`
+   opens the cached file again and starts a new count at 1. The worker replies
+   immediately.
 
 4. **Release.** As in the cold case.
 
@@ -374,6 +400,13 @@ cases:
   the chunk list and replies; the chunks are fetched on `read()`.
 - **External files.** The fetch goes through the external fetcher and the
   second download thread.
+- **Overlapping opens of the same file.** In the recorded runs each open is
+  released before the next one, so the open count in `FdRefcountMgr` only
+  moves between 0 and 1. If a file is opened while an earlier open of the same
+  content is still active, `FdRefcountMgr::Open` returns the existing
+  descriptor and raises the count instead of opening the file again, and the
+  descriptor is closed only when the last of them is released. This was not
+  recorded; the statement comes from the source.
 - **Private cache with a quota limit.** The insert and touch commands of
   sections 5 and 6 are sent in the same way, over a pipe instead of a FIFO.
   The receiver, `PosixQuotaManager::MainCommandServer`, runs as one more
