@@ -2,14 +2,16 @@
 
 This page is meant to provide a reference for the architecture of CVMFS client with respect to how different entities are mapped to threads and how those threads and entities communicate with each other.
 To make this architecture document more understandable and grounded we will build it around traces obtained using [uftrace](61-profiling-with-uftrace.md) of different operations which exhibit the various entities of the client, until we obtain a complete view.
+The results of those traces are visualized in the [figures](doc/developer/figures).
 
 > **_NOTE_** &nbsp;
 > The figures show the *order* of actions. Vertical distance is not time.
 
-## 1. Threads of the Client on `open()`
+## 1. The case of `open()`
 This first part is woven around `open()`, in four different scenarios which are the cross product of: a shared vs a private cache and a cold vs a warm open.
 For the tracing of those operations we used a test repository `test.cern.ch` which included small regular (unchunked files), served by a local Apache server.
-The results of those traces are visualized in the [figures](doc/developer/figures) included and cover This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
+This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
+For the rest of the scenarios, you can find the corresponding figures in `doc/developer/figures/`
 
 
 libfuse hands each request to any idle worker. Consecutive requests that belong
