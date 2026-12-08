@@ -1,49 +1,14 @@
 # Threads Involved in Opening a File
 
-This page follows a single `open()` on a CernVM-FS mount through the client and
-shows which thread does what, and in which order. It covers two scenarios:
+This page is meant to provide a reference for the architecture of CVMFS client with respect to how different entities are mapped to threads and how do those threads and entities communicate with each other.
+This document is woven around traces obtained using [uftrace](61-profiling-with-uftrace.md) on the most basic operation on the client side: `open()`.
+For the tracing of those operations we used a test repository `test.cern.ch` which included small regular (unchunked files), served by a local Apache server.
+The results of those traces are visualized in the [figures](doc/developer/figures) included and cover the cross product of two basic configurations: a shared vs a private cache and a cold vs a warm open.
 
-- **Cold open**: the file content is not in the local cache and has to be
-  downloaded.
-- **Warm open**: the same file is opened again and is served from the cache.
-
-Each scenario is shown for two cache configurations:
-
-| Configuration | Settings | Sections |
-|--|--|--|
-| Private cache, no quota limit | `CVMFS_SHARED_CACHE=no`, `CVMFS_QUOTA_LIMIT=-1` | 3 and 4 |
-| Shared cache with a quota limit (the packaged default) | `CVMFS_SHARED_CACHE=yes`, `CVMFS_QUOTA_LIMIT=4000` | 5 and 6 |
-
-The private cache is the simpler case, because everything happens inside one
-process. The shared cache adds a separate cache manager process.
-
-The chain of actions was recorded with
-[uftrace](61-profiling-with-uftrace.md) on an instrumented `cvmfs2`. The first
-part of this page explains that setup so the traces can be reproduced; the
-second part walks through each scenario.
+This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
 
 > **_NOTE_** &nbsp;
 > The figures show the *order* of actions. Vertical distance is not time.
-
-The recordings were made under these conditions:
-
-| Item | Details |
-|--|--|
-| Repository | `test.cern.ch`, a test repository whose stratum 0 runs on the same machine and is served by Apache at `http://localhost/cvmfs/test.cern.ch`. Revision 3, a single (root) catalog, no nested catalogs |
-| Repository content | 61 small regular files, 1409 bytes in total: `bad` in the root directory and `good/1` to `good/60` |
-| File opened | `good/1`: 22 bytes, stored as one zlib-compressed object (not chunked, not external). The figures and commands call it `dir/file` |
-| Access | `open(O_RDONLY)` directly followed by `close()`, without reading. Done twice on the same mount, one second apart: the first open is the cold case, the second the warm case |
-| Cache | empty cache directory at mount time, one recording per cache configuration |
-| Network | direct connection to the server, no proxy |
-| Client | built from this source tree (version 2.15.0) with `-pg`, mounted by an unprivileged user through `fusermount3` and run in the foreground |
-| System | Ubuntu 24.04, Linux 7.0.0, libfuse 3.14.0, uftrace 0.20 |
-
-Because the file is so small, its content arrives in a single piece. For a
-larger file the receive and decompress steps of the cold open repeat once per
-piece of data; the order of the other steps does not change. The path has two
-components below the mount point, which is why the cold open shows exactly two
-lookups.
-
 
 ## 1. Setup
 
