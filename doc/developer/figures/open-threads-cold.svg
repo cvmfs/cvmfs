@@ -30,7 +30,7 @@
 <text x="1153.0" y="124" text-anchor="middle" font-size="11" fill="#666666">HTTP</text>
 <rect x="1088" y="132" width="130" height="3" rx="1.5" fill="#8a8a8a"/>
 <rect x="22" y="151" width="150" height="70" rx="6" fill="#f5f5f5" stroke="#8a8a8a"/>
-<text x="53" y="171" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">open(path)</tspan></text>
+<text x="53" y="171" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">open("dir/file")</tspan></text>
 <text x="32" y="189" fill="#191919">blocks until the</text>
 <text x="32" y="207" fill="#191919">kernel has a reply</text>
 <circle cx="38" cy="167" r="9" fill="#191919"/>
@@ -42,13 +42,13 @@
 <rect x="194" y="275" width="172" height="70" rx="6" fill="#f5f5f5" stroke="#8a8a8a"/>
 <text x="225" y="295" font-weight="700">Path walk</text>
 <text x="204" y="313" fill="#191919">no cached dentry</text>
-<text x="204" y="331" fill="#191919">for <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">good</tspan> or <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">good/1</tspan></text>
+<text x="204" y="331" fill="#191919">for <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">dir</tspan> or <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">dir/file</tspan></text>
 <circle cx="210" cy="291" r="9" fill="#191919"/>
 <text x="210" y="295" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">2</text>
 <line x1="284.0" y1="378" x2="561.0" y2="378" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
 <circle cx="280.0" cy="378" r="2.6" fill="#191919"/>
-<rect x="352.3" y="357" width="141.4" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="423.0" y="369" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_LOOKUP "good"</tspan></text>
+<rect x="355.95" y="357" width="134.1" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="423.0" y="369" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_LOOKUP "dir"</tspan></text>
 <rect x="388" y="399" width="356" height="124" rx="6" fill="#eaf3fd" stroke="#257de0"/>
 <text x="419" y="419" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">cvmfs_lookup()</tspan></text>
 <text x="734" y="419" text-anchor="end" font-size="11" fill="#666666">worker 1</text>
@@ -68,8 +68,8 @@
 <text x="423.0" y="547" text-anchor="middle" font-size="12" fill="#666666"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">fuse_reply_entry</tspan></text>
 <line x1="284.0" y1="598" x2="561.0" y2="598" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
 <circle cx="280.0" cy="598" r="2.6" fill="#191919"/>
-<rect x="363.25" y="577" width="119.5" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="423.0" y="589" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_LOOKUP "1"</tspan></text>
+<rect x="352.3" y="577" width="141.4" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="423.0" y="589" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_LOOKUP "file"</tspan></text>
 <rect x="388" y="619" width="356" height="52" rx="6" fill="#eaf3fd" stroke="#257de0"/>
 <text x="419" y="639" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">cvmfs_lookup()</tspan></text>
 <text x="734" y="639" text-anchor="end" font-size="11" fill="#666666">worker 2</text>
