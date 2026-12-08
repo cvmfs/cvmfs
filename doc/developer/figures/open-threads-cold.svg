@@ -1,17 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 2061" width="1240" height="2061" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#191919" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 2115" width="1240" height="2115" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#191919" role="img">
 <title>Cold open: the file content is not in the local cache</title>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0.8 L10 5 L0 9.2 z" fill="#191919"/></marker>
 <marker id="arrow-reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0.8 L10 5 L0 9.2 z" fill="#666666"/></marker>
 </defs>
-<rect width="1240" height="2061" fill="#ffffff"/>
-<rect x="377.0" y="76" width="700.0" height="1905" rx="8" fill="#fafafa" stroke="#e2e2e2"/>
+<rect width="1240" height="2115" fill="#ffffff"/>
+<rect x="377.0" y="76" width="700.0" height="1959" rx="8" fill="#fafafa" stroke="#e2e2e2"/>
 <text x="387.0" y="91" font-size="11" fill="#666666" font-weight="700" letter-spacing="0.4">CVMFS2 PROCESS</text>
-<line x1="97.0" y1="139" x2="97.0" y2="1969" stroke="#c9c9c9" stroke-dasharray="3 4"/>
-<line x1="280.0" y1="139" x2="280.0" y2="1969" stroke="#c9c9c9" stroke-dasharray="3 4"/>
-<line x1="566.0" y1="139" x2="566.0" y2="1969" stroke="#c9c9c9" stroke-dasharray="3 4"/>
-<line x1="916.0" y1="139" x2="916.0" y2="1969" stroke="#c9c9c9" stroke-dasharray="3 4"/>
-<line x1="1153.0" y1="139" x2="1153.0" y2="1969" stroke="#c9c9c9" stroke-dasharray="3 4"/>
+<line x1="97.0" y1="139" x2="97.0" y2="2023" stroke="#c9c9c9" stroke-dasharray="3 4"/>
+<line x1="280.0" y1="139" x2="280.0" y2="2023" stroke="#c9c9c9" stroke-dasharray="3 4"/>
+<line x1="566.0" y1="139" x2="566.0" y2="2023" stroke="#c9c9c9" stroke-dasharray="3 4"/>
+<line x1="916.0" y1="139" x2="916.0" y2="2023" stroke="#c9c9c9" stroke-dasharray="3 4"/>
+<line x1="1153.0" y1="139" x2="1153.0" y2="2023" stroke="#c9c9c9" stroke-dasharray="3 4"/>
 <text x="22" y="40" font-size="17" font-weight="700">Cold open: the file content is not in the local cache</text>
 <text x="22" y="60" fill="#666666">Threads involved when an application opens a file on CernVM-FS for the first time.</text>
 <text x="97.0" y="108" text-anchor="middle" font-weight="700">Application</text>
@@ -167,63 +167,68 @@
 <circle cx="916.0" cy="1500" r="2.6" fill="#191919"/>
 <rect x="619.1" y="1479" width="243.79999999999998" height="15" fill="#ffffff" fill-opacity="0.85"/>
 <text x="741.0" y="1491" text-anchor="middle" font-size="12" fill="#191919">stop marker in <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">Tube</tspan>, result on pipe</text>
-<rect x="388" y="1521" width="356" height="160" rx="6" fill="#eaf3fd" stroke="#257de0"/>
+<rect x="388" y="1521" width="356" height="178" rx="6" fill="#eaf3fd" stroke="#257de0"/>
 <text x="419" y="1541" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">cvmfs_open()</tspan> completes</text>
 <text x="734" y="1541" text-anchor="end" font-size="11" fill="#666666">worker 3</text>
 <circle cx="401" cy="1555" r="1.8" fill="#191919"/>
 <text x="410" y="1559" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">zlib::DecompressFini</tspan></text>
 <circle cx="401" cy="1573" r="1.8" fill="#191919"/>
-<text x="410" y="1577" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::OpenFromTxn</tspan>: flush,</text>
-<text x="410" y="1595" fill="#191919">obtain the file descriptor</text>
-<circle cx="401" cy="1609" r="1.8" fill="#191919"/>
-<text x="410" y="1613" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::CommitTxn</tspan>: rename the</text>
-<text x="410" y="1631" fill="#191919">temporary file into the cache</text>
-<circle cx="401" cy="1645" r="1.8" fill="#191919"/>
-<text x="410" y="1649" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">Fetcher::SignalWaitingThreads</tspan></text>
+<text x="410" y="1577" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::OpenFromTxn</tspan>: flush, then</text>
+<text x="410" y="1595" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FdRefcountMgr::Open</tspan> opens the file read-only</text>
+<rect x="410" y="1601" width="112.6" height="16" rx="8" fill="#ffffff" stroke="#191919"/><text x="466.3" y="1613" text-anchor="middle" font-size="11" font-weight="700">refcount 0 → 1</text>
+<circle cx="401" cy="1627" r="1.8" fill="#191919"/>
+<text x="410" y="1631" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::CommitTxn</tspan>: rename the</text>
+<text x="410" y="1649" fill="#191919">temporary file into the cache</text>
 <circle cx="401" cy="1663" r="1.8" fill="#191919"/>
-<text x="410" y="1667" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FillOpenFlags</tspan></text>
+<text x="410" y="1667" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">Fetcher::SignalWaitingThreads</tspan></text>
+<circle cx="401" cy="1681" r="1.8" fill="#191919"/>
+<text x="410" y="1685" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FillOpenFlags</tspan></text>
 <circle cx="404" cy="1537" r="9" fill="#191919"/>
 <text x="404" y="1541" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">9</text>
-<line x1="562.0" y1="1714" x2="285.0" y2="1714" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
-<circle cx="566.0" cy="1714" r="2.6" fill="#666666"/>
-<rect x="363.25" y="1693" width="119.5" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="423.0" y="1705" text-anchor="middle" font-size="12" fill="#666666"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">fuse_reply_open</tspan></text>
-<line x1="276.0" y1="1756" x2="102.0" y2="1756" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
-<circle cx="280.0" cy="1756" r="2.6" fill="#666666"/>
-<rect x="176.9" y="1735" width="23.2" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="188.5" y="1747" text-anchor="middle" font-size="12" fill="#666666">fd</text>
-<line x1="22" y1="1790.0" x2="1218" y2="1790.0" stroke="#c9c9c9"/>
-<rect x="36" y="1781.0" width="147.7" height="18" fill="#ffffff"/>
-<text x="44" y="1794.0" fill="#666666" font-size="11" font-weight="700">later, on <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">close(fd)</tspan></text>
-<line x1="101.0" y1="1836" x2="275.0" y2="1836" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
-<circle cx="97.0" cy="1836" r="2.6" fill="#191919"/>
-<rect x="154.3" y="1815" width="68.4" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="188.5" y="1827" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">close(2)</tspan></text>
-<line x1="284.0" y1="1878" x2="561.0" y2="1878" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
-<circle cx="280.0" cy="1878" r="2.6" fill="#191919"/>
-<rect x="374.2" y="1857" width="97.6" height="15" fill="#ffffff" fill-opacity="0.85"/>
-<text x="423.0" y="1869" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_RELEASE</tspan></text>
-<rect x="388" y="1899" width="356" height="70" rx="6" fill="#eaf3fd" stroke="#257de0"/>
-<text x="419" y="1919" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">cvmfs_release()</tspan></text>
-<text x="734" y="1919" text-anchor="end" font-size="11" fill="#666666">worker 2</text>
-<circle cx="401" cy="1933" r="1.8" fill="#191919"/>
-<text x="410" y="1937" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PageCacheTracker::Close</tspan></text>
+<line x1="562.0" y1="1732" x2="285.0" y2="1732" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
+<circle cx="566.0" cy="1732" r="2.6" fill="#666666"/>
+<rect x="363.25" y="1711" width="119.5" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="423.0" y="1723" text-anchor="middle" font-size="12" fill="#666666"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">fuse_reply_open</tspan></text>
+<line x1="276.0" y1="1774" x2="102.0" y2="1774" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
+<circle cx="280.0" cy="1774" r="2.6" fill="#666666"/>
+<rect x="176.9" y="1753" width="23.2" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="188.5" y="1765" text-anchor="middle" font-size="12" fill="#666666">fd</text>
+<line x1="22" y1="1808.0" x2="1218" y2="1808.0" stroke="#c9c9c9"/>
+<rect x="36" y="1799.0" width="147.7" height="18" fill="#ffffff"/>
+<text x="44" y="1812.0" fill="#666666" font-size="11" font-weight="700">later, on <tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">close(fd)</tspan></text>
+<line x1="101.0" y1="1854" x2="275.0" y2="1854" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
+<circle cx="97.0" cy="1854" r="2.6" fill="#191919"/>
+<rect x="154.3" y="1833" width="68.4" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="188.5" y="1845" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">close(2)</tspan></text>
+<line x1="284.0" y1="1896" x2="561.0" y2="1896" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
+<circle cx="280.0" cy="1896" r="2.6" fill="#191919"/>
+<rect x="374.2" y="1875" width="97.6" height="15" fill="#ffffff" fill-opacity="0.85"/>
+<text x="423.0" y="1887" text-anchor="middle" font-size="12" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FUSE_RELEASE</tspan></text>
+<rect x="388" y="1917" width="356" height="106" rx="6" fill="#eaf3fd" stroke="#257de0"/>
+<text x="419" y="1937" font-weight="700"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">cvmfs_release()</tspan></text>
+<text x="734" y="1937" text-anchor="end" font-size="11" fill="#666666">worker 2</text>
 <circle cx="401" cy="1951" r="1.8" fill="#191919"/>
-<text x="410" y="1955" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::Close(fd)</tspan></text>
-<circle cx="404" cy="1915" r="9" fill="#191919"/>
-<text x="404" y="1919" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">10</text>
+<text x="410" y="1955" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PageCacheTracker::Close</tspan></text>
+<circle cx="401" cy="1969" r="1.8" fill="#191919"/>
+<text x="410" y="1973" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">PosixCacheManager::Close(fd)</tspan>:</text>
+<text x="410" y="1991" fill="#191919"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">FdRefcountMgr::Close</tspan> closes the descriptor</text>
+<rect x="410" y="1997" width="112.6" height="16" rx="8" fill="#ffffff" stroke="#191919"/><text x="466.3" y="2009" text-anchor="middle" font-size="11" font-weight="700">refcount 1 → 0</text>
+<circle cx="404" cy="1933" r="9" fill="#191919"/>
+<text x="404" y="1937" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">10</text>
 <rect x="388" y="1017" width="356" height="290" rx="6" fill="#ffffff" stroke="#257de0" stroke-dasharray="5 4"/>
 <text x="566.0" y="1157.0" text-anchor="middle" fill="#666666" font-style="italic">worker 3 is blocked in</text>
 <text x="566.0" y="1175.0" text-anchor="middle" fill="#666666" font-style="italic"><tspan font-family="ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12">Tube::PopFront</tspan></text>
-<line x1="22" y1="1999" x2="56" y2="1999" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
-<text x="66" y="2003" font-size="11" fill="#666666">request or hand-off</text>
-<line x1="212" y1="1999" x2="246" y2="1999" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
-<text x="256" y="2003" font-size="11" fill="#666666">reply</text>
-<rect x="322" y="1991" width="34" height="15" rx="4" fill="#ffffff" stroke="#666666" stroke-dasharray="5 4"/>
-<text x="366" y="2003" font-size="11" fill="#666666">thread is blocked or idle</text>
-<circle cx="531" cy="1999" r="9" fill="#191919"/>
-<text x="531" y="2003" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">n</text>
-<text x="548" y="2003" font-size="11" fill="#666666">order of actions; same number = concurrent</text>
-<text x="22" y="2021" font-size="11" fill="#666666">Top to bottom is the order of actions; vertical distance is not time. Worker numbers are as observed in one run: libfuse hands</text>
-<text x="22" y="2039" font-size="11" fill="#666666">each request to any idle worker. The watchdog, invalidator, dentry cleaner, talk and second download threads take no part.</text>
+<line x1="22" y1="2053" x2="56" y2="2053" stroke="#191919" stroke-width="1.3" marker-end="url(#arrow)"/>
+<text x="66" y="2057" font-size="11" fill="#666666">request or hand-off</text>
+<line x1="212" y1="2053" x2="246" y2="2053" stroke="#666666" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arrow-reply)"/>
+<text x="256" y="2057" font-size="11" fill="#666666">reply</text>
+<rect x="322" y="2045" width="34" height="15" rx="4" fill="#ffffff" stroke="#666666" stroke-dasharray="5 4"/>
+<text x="366" y="2057" font-size="11" fill="#666666">thread is blocked or idle</text>
+<circle cx="531" cy="2053" r="9" fill="#191919"/>
+<text x="531" y="2057" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">n</text>
+<text x="548" y="2057" font-size="11" fill="#666666">order of actions; same number = concurrent</text>
+<rect x="812" y="2045" width="71.2" height="16" rx="8" fill="#ffffff" stroke="#191919"/><text x="847.6" y="2057" text-anchor="middle" font-size="11" font-weight="700">refcount</text>
+<text x="894" y="2057" font-size="11" fill="#666666">open count of the cache file descriptor in FdRefcountMgr</text>
+<text x="22" y="2075" font-size="11" fill="#666666">Top to bottom is the order of actions; vertical distance is not time. Worker numbers are as observed in one run: libfuse hands</text>
+<text x="22" y="2093" font-size="11" fill="#666666">each request to any idle worker. The watchdog, invalidator, dentry cleaner, talk and second download threads take no part.</text>
 </svg>
