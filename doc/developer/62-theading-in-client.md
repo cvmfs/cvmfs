@@ -10,26 +10,8 @@ The results of those traces are visualized in the [figures](doc/developer/figure
 ## 1. The case of `open()`
 This first part is woven around `open()`, in four different scenarios which are the cross product of: a shared vs a private cache and a cold vs a warm open.
 For the tracing of those operations we used a test repository `test.cern.ch` which included small regular (unchunked files), served by a local Apache server.
-This document will refer to the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
+This document will focus on the case of a cold open on a private cache, since it includes the interference of the `DownloadManager` (hence the cold cache version) without including a separate `QuotaManager` which is not directly involved in the `open()` face (hence the private cache version).
 For the rest of the scenarios, you can find the corresponding figures in `doc/developer/figures/`
-
-
-libfuse hands each request to any idle worker. Consecutive requests that belong
-to the same `open()` system call therefore usually run on different workers.
-The worker numbers in the figures are the ones observed in one run and carry
-no meaning beyond that.
-
-With a shared cache and a quota limit there is more:
-
-| Where | Thread | Entry function | Part in `open()` |
-|--|--|--|--|
-| Cache manager process | Main thread | `PosixQuotaManager::MainCommandServer` | receives the insert and touch commands |
-| Cache manager process | Watchdog listener | `Watchdog::MainWatchdogListener` | none |
-| Client | Unpin listener | `quota::MainUnpinListener` | none, it releases pinned catalogs when the cache manager asks for it |
-| Client | Cache manager watchdog | `quota::MainWatchdogListener` | none |
-
-
-## 3. Private Cache: Cold Open
 
 ![Threads involved in a cold open with a private cache](figures/open-threads-cold.svg)
 
