@@ -1,14 +1,21 @@
-# Threads Involved in Opening a File (Private Cache)
+# Threads Involved in Opening a File
 
 This page follows a single `open()` on a CernVM-FS mount through the client and
-shows which thread does what, and in which order. Everything here applies to a
-client with a private cache and no quota limit (`CVMFS_SHARED_CACHE=no`,
-`CVMFS_QUOTA_LIMIT=-1`), which is not the packaged default. It covers two
-scenarios:
+shows which thread does what, and in which order. It covers two scenarios:
 
 - **Cold open**: the file content is not in the local cache and has to be
   downloaded.
 - **Warm open**: the same file is opened again and is served from the cache.
+
+Each scenario is shown for two cache configurations:
+
+| Configuration | Settings | Sections |
+|--|--|--|
+| Private cache, no quota limit | `CVMFS_SHARED_CACHE=no`, `CVMFS_QUOTA_LIMIT=-1` | 3 and 4 |
+| Shared cache with a quota limit (the packaged default) | `CVMFS_SHARED_CACHE=yes`, `CVMFS_QUOTA_LIMIT=4000` | 5 and 6 |
+
+The private cache is the simpler case, because everything happens inside one
+process. The shared cache adds a separate cache manager process.
 
 The chain of actions was recorded with
 [uftrace](61-profiling-with-uftrace.md) on an instrumented `cvmfs2`. The first
@@ -49,7 +56,7 @@ The client consists of three pieces, and all of them appear in the trace:
 Every FUSE request therefore enters through a `loader::stub_<op>` wrapper,
 which calls the matching `cvmfs::cvmfs_<op>` function.
 
-### 1.2 Private mount
+### 1.2 Mount configuration
 
 Any repository works. The example uses a repository served from the same
 machine (see [Setup CVMFS Server](40-setup-cvmfs-server.md)), which keeps the
@@ -75,8 +82,23 @@ EOF
 With these settings the cache manager is not a thread. It is an object
 (`PosixCacheManager`) whose methods run on whichever FUSE worker calls them,
 and `CVMFS_QUOTA_LIMIT=-1` selects a quota manager that does nothing
-(`NoopQuotaManager`). The whole open path therefore stays on the threads shown
-in the figures. Section 5 lists what a quota limit adds.
+(`NoopQuotaManager`). The whole open path therefore stays on the threads of
+one process.
+
+For the shared cache runs, use a second working directory and change two
+lines of the configuration to the packaged defaults:
+
+```bash
+CVMFS_SHARED_CACHE=yes
+CVMFS_QUOTA_LIMIT=4000
+```
+
+The first mount then starts the cache manager as a separate process
+(`cvmfs2 __cachemgr__`), which keeps the cache database and evicts objects
+when the cache is full. Nothing else has to change for the recording: uftrace
+follows the new process, and the process inherits `LD_PRELOAD` and
+`CVMFS_LIBRARY_PATH`. The cache manager exits when its last mount goes away,
+so here it ends together with the client.
 
 ### 1.3 Record
 
@@ -139,8 +161,14 @@ The last form is what reveals the hand-over between threads: the FUSE worker
 and the download thread have separate call trees, and only the common time
 window puts them side by side.
 
-SQLite, libcurl, libfuse and the kernel are not instrumented. They appear as
-time spent inside the CernVM-FS function that calls them.
+In a shared cache recording the cache manager is a second `cvmfs2` entry in
+`uftrace info`. Its main thread runs `PosixQuotaManager::MainCommandServer`;
+select it with `--tid <pid of the cache manager>`.
+
+libcurl, libfuse and the kernel are not instrumented. They appear as time spent
+inside the CernVM-FS function that calls them. SQLite is compiled into the
+client and is instrumented, so catalog queries expand into many `sqlite3*`
+calls; add `-N '^sqlite3.*'` to hide them.
 
 
 ## 2. Threads of the Client
@@ -165,10 +193,19 @@ to the same `open()` system call therefore usually run on different workers.
 The worker numbers in the figures are the ones observed in one run and carry
 no meaning beyond that.
 
+With a shared cache and a quota limit there is more:
 
-## 3. Cold Open
+| Where | Thread | Entry function | Part in `open()` |
+|--|--|--|--|
+| Cache manager process | Main thread | `PosixQuotaManager::MainCommandServer` | receives the insert and touch commands |
+| Cache manager process | Watchdog listener | `Watchdog::MainWatchdogListener` | none |
+| Client | Unpin listener | `quota::MainUnpinListener` | none, it releases pinned catalogs when the cache manager asks for it |
+| Client | Cache manager watchdog | `quota::MainWatchdogListener` | none |
 
-![Threads involved in a cold open](figures/open-threads-cold.svg)
+
+## 3. Private Cache: Cold Open
+
+![Threads involved in a cold open with a private cache](figures/open-threads-cold.svg)
 
 The numbers match the figure.
 
@@ -239,9 +276,9 @@ whole duration, and that worker spends the network transfer blocked on a queue
 that the single download thread fills.
 
 
-## 4. Warm Open
+## 4. Private Cache: Warm Open
 
-![Threads involved in a warm open](figures/open-threads-warm.svg)
+![Threads involved in a warm open with a private cache](figures/open-threads-warm.svg)
 
 1. **Application.** The process opens the same file again.
 
@@ -265,19 +302,80 @@ timeout expired, or memory pressure), the lookups of the cold case come back
 while the content is still served from the cache.
 
 
-## 5. Variations Not Shown
+## 5. Shared Cache: Cold Open
 
-The traces cover a regular, non-chunked file with a private cache. The chain
-differs in these cases:
+![Threads involved in a cold open with a shared cache](figures/open-threads-shared-cold.svg)
+
+Steps 1 to 8 are the same as with a private cache (section 3). The difference
+starts when the downloaded object is committed.
+
+9. **`cvmfs_open()` commits.** As before, the worker flushes the temporary
+   file (`OpenFromTxn`) and renames it into the cache (`CommitTxn`). With a
+   quota limit, `CommitTxn` then calls `PosixQuotaManager::Insert`. It writes
+   one `kInsert` command with the content hash, the size and the path onto the
+   cache manager's FIFO and returns. It does not wait for an answer.
+
+10. **Worker and cache manager work concurrently.** The worker finishes the
+    open as in the private case (`SignalWaitingThreads`, `FillOpenFlags`) and
+    replies to the kernel. In the cache manager process,
+    `MainCommandServer` reads the command and appends it to its command
+    buffer. It does not touch the cache database at this point.
+
+11. **Release.** As with a private cache.
+
+12. **The cache manager applies the buffer.** Commands are applied in batches:
+    when 32 commands are buffered, or when a command arrives that needs an
+    answer (for instance a cleanup or a listing from `cvmfs_talk`). In the
+    recorded run nothing else happened, so the batch was applied at unmount.
+    `ProcessCommandBunch` runs one SQLite transaction for the whole buffer and
+    records the new object with its size and a sequence number. If the new
+    object would push the cache over its limit, the cache manager evicts
+    objects at this point, in its own process.
+
+The essential point for threading: the cache manager is told about the new
+object, but the open does not wait for it. The cache database lags behind the
+cache directory by up to one buffer of commands.
+
+
+## 6. Shared Cache: Warm Open
+
+![Threads involved in a warm open with a shared cache](figures/open-threads-shared-warm.svg)
+
+1. **Application.** The process opens the same file again.
+
+2. **Kernel path walk.** No lookups, as with a private cache.
+
+3. **`cvmfs_open()`.** The in-memory caches answer, and
+   `PosixCacheManager::Open` finds the object and returns a file descriptor.
+   With a quota limit, the cache manager is told that the object was used:
+   `PosixQuotaManager::Touch` writes one `kTouch` command with the content
+   hash onto the FIFO and returns without waiting.
+
+4. **Worker and cache manager work concurrently.** The worker replies to the
+   kernel. The cache manager reads the command and buffers it.
+
+5. **Release.** As with a private cache.
+
+6. **The cache manager applies the buffer.** `ProcessCommandBunch` gives the
+   object a new sequence number. Objects with the lowest sequence numbers are
+   evicted first, so the touch moves the object to the back of that queue.
+
+Unlike the private cache, a warm open is no longer confined to one FUSE
+worker: every open of a cached file sends one command to the cache manager.
+The download thread and the server are still not involved.
+
+
+## 7. Variations Not Shown
+
+The traces cover a regular, non-chunked file. The chain differs in these
+cases:
 
 - **Chunked files.** `cvmfs_open()` does not download anything. It registers
   the chunk list and replies; the chunks are fetched on `read()`.
 - **External files.** The fetch goes through the external fetcher and the
   second download thread.
-- **Quota limit.** With `CVMFS_QUOTA_LIMIT` set, `CommitTxn` additionally
-  reports the new object to the quota manager by writing a command to a pipe.
-  The receiver is `PosixQuotaManager::MainCommandServer`, which keeps the
-  cache database and evicts objects. With a private cache it runs as one more
-  thread of the client; with a shared cache (the packaged default) it runs in
-  a separate `cvmfs2 __cachemgr__` process that all mounts share. The worker
-  does not wait for it.
+- **Private cache with a quota limit.** The insert and touch commands of
+  sections 5 and 6 are sent in the same way, over a pipe instead of a FIFO.
+  The receiver, `PosixQuotaManager::MainCommandServer`, runs as one more
+  thread of the client instead of a separate process. This combination was not
+  recorded; the statement comes from the source.
