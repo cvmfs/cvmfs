@@ -12,6 +12,8 @@
 #include "object_fetcher.h"
 #include "upload_facility.h"
 #include "util/exception.h"
+#include "util/posix.h"
+#include "util/string.h"
 
 namespace swissknife {
 
@@ -75,7 +77,9 @@ int CommandReconstructReflog::Main(const ArgumentList &args) {
   const std::string &spooler = *args.find('u')->second;
   const std::string &repo_name = *args.find('n')->second;
   const std::string &tmp_dir = *args.find('t')->second;
-  const std::string &repo_keys = *args.find('k')->second;
+  std::string repo_keys = *args.find('k')->second;
+  if (DirectoryExists(repo_keys))
+    repo_keys = JoinStrings(FindFilesBySuffix(repo_keys, ".pub"), ":");
   const std::string &reflog_chksum_path = *args.find('R')->second;
 
   const bool follow_redirects = false;
