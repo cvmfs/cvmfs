@@ -914,6 +914,7 @@ void DownloadManager::InitializeRequest(JobInfo *info, CURL *handle) {
   info->SetNumUsedHosts(1);
   info->SetNumRetries(0);
   info->SetBackoffMs(0);
+  info->SetFailover404Suppressed(false);
   info->SetHeaders(header_lists_->DuplicateList(default_headers_));
   if (info->info_header()) {
     header_lists_->AppendHeader(info->headers(), info->info_header());
@@ -1643,6 +1644,21 @@ bool DownloadManager::VerifyAndFinalize(const int curl_error, JobInfo *info) {
             && info->probe_hosts() && host_chain
             && (num_used_hosts < host_chain->size()))) {
       try_again = true;
+    }
+    if (!was_metalink && (info->error_code() == kFailHostHttp)
+        && (info->http_code() == 404) && (info->no_failover_404_host() != NULL)
+        && host_chain && (info->current_host_chain_index() >= 0)
+        && (static_cast<size_t>(info->current_host_chain_index())
+            < host_chain->size())
+        && ((*host_chain)[info->current_host_chain_index()]
+            == *info->no_failover_404_host())) {
+      LogCvmfs(kLogDownload, kLogDebug,
+               "(manager '%s' - id %" PRId64 ") "
+               "404 from %s, not failing over to the next host",
+               name_.c_str(), info->id(),
+               info->no_failover_404_host()->c_str());
+      info->SetFailover404Suppressed(true);
+      try_again = false;
     }
     if (same_url_retry
         || (((info->error_code() == kFailProxyResolve)

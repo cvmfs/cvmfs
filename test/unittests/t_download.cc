@@ -502,6 +502,45 @@ TEST_F(T_Download, RemoteFileNoRetryInternalServerError) {
   EXPECT_EQ(1, state.num_requests);
 }
 
+TEST_F(T_Download, NoFailover404Host) {
+  const string src_path = GetSmallFile();
+  FlakyServerState state(404, 100);
+  MockHTTPServer partial_server(8085);
+  partial_server.SetResponseCallback(FlakyServerHandler, &state);
+  ASSERT_TRUE(partial_server.Start());
+  MockFileServer file_server(8082, sandbox_path_);
+
+  const string partial_host = "http://127.0.0.1:8085";
+  download_mgr.SetHostChain(partial_host + ";http://127.0.0.1:8082");
+  const string url = "/" + GetFileName(src_path);
+  cvmfs::MemSink memsink;
+  JobInfo info(&url, false /* compressed */, true /* probe hosts */, NULL,
+               &memsink);
+  info.SetNoFailover404Host(&partial_host);
+  download_mgr.Fetch(&info);
+  EXPECT_EQ(kFailHostHttp, info.error_code());
+  EXPECT_EQ(404, info.http_code());
+  EXPECT_TRUE(info.failover_404_suppressed());
+  EXPECT_EQ(1, state.num_requests);
+  EXPECT_EQ(0, file_server.num_processed_requests());
+
+  vector<string> host_chain;
+  unsigned current_host;
+  download_mgr.GetHostInfo(&host_chain, NULL, &current_host);
+  EXPECT_EQ(0U, current_host);
+
+  // The guard only applies to the named host: without it, or for another
+  // host, a 404 fails over as usual.
+  const string other_host = "http://127.0.0.1:8082";
+  info.SetNoFailover404Host(&other_host);
+  download_mgr.Fetch(&info);
+  EXPECT_EQ(kFailOk, info.error_code());
+  EXPECT_FALSE(info.failover_404_suppressed());
+  EXPECT_EQ(1, file_server.num_processed_requests());
+  download_mgr.GetHostInfo(&host_chain, NULL, &current_host);
+  EXPECT_EQ(1U, current_host);
+}
+
 TEST_F(T_Download, RemoteFileEmpty) {
   string src_path = GetEmptyFile();
 
