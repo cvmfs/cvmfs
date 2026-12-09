@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -118,6 +119,16 @@ bool inspect_existing_catalogs = false;
 // Set once a revisited history chain reaches a catalog that is already
 // present. Older revisions missing locally were removed by the replica's gc.
 bool reached_existing_history = false;
+// Catalogs fully processed (chunks and nested catalogs) during this run while
+// revisiting existing catalogs.  Tags and historic revisions share most of
+// their catalogs, which must be processed only once.  Includes historic
+// catalogs skipped because they were swept by garbage collection.
+std::set<shash::Any> processed_catalogs;
+// Historic root catalogs pruned by the timestamp threshold (-Z) while
+// revisiting.  Kept apart from processed_catalogs because the threshold does
+// not apply to tag roots: the same catalog must still be processed when it
+// is reached as a tag root.
+std::set<shash::Any> pruned_catalogs;
 // Upstream path of a local backend; empty for other backends
 string local_upstream_path;
 manifest::Reflog *reflog = NULL;
@@ -413,6 +424,26 @@ bool CommandPull::Pull(const shash::Any &catalog_hash,
       return true;
     }
   }
+  // Revisits are not cut short by existing catalogs, so without this every
+  // tag and every historic revision would walk the (largely shared) catalog
+  // tree again.  A catalog processed earlier in this run, including all of its
+  // nested catalogs, has nothing new to offer.  For a root catalog this also
+  // ends the history chain, which was walked when it was first processed.
+  if (revisit && (processed_catalogs.count(catalog_hash) > 0)) {
+    LogCvmfs(kLogCvmfs, kLogStdout,
+             "  Catalog already processed in this run: %s (%s)",
+             catalog_hash.ToString().c_str(),
+             path.empty() ? "/" : path.c_str());
+    return true;
+  }
+  // A catalog's timestamp is part of its content, so it is pruned again
+  if (revisit && apply_timestamp_threshold && path.empty()
+      && (pruned_catalogs.count(catalog_hash) > 0)) {
+    LogCvmfs(kLogCvmfs, kLogStdout,
+             "  Catalog already pruned in this run: %s",
+             catalog_hash.ToString().c_str());
+    return true;
+  }
   if (catalog_exists && !revisit) {
     if (inspect_existing_catalogs) {
       catalog::Catalog *catalog = catalog::Catalog::AttachFreely(
@@ -495,6 +526,8 @@ bool CommandPull::Pull(const shash::Any &catalog_hash,
                "skipping missing catalog %s - "
                "probably swept by garbage collection",
                catalog_hash.ToString().c_str());
+      if (revisit)
+        processed_catalogs.insert(catalog_hash);
       goto pull_skip;
     } else {
       ReportDownloadError(download_catalog);
@@ -529,6 +562,8 @@ bool CommandPull::Pull(const shash::Any &catalog_hash,
              StringifyTime(catalog->GetLastModified(), false).c_str(),
              StringifyTime(timestamp_threshold, false).c_str());
     delete catalog;
+    if (revisit)
+      pruned_catalogs.insert(catalog_hash);
     goto pull_skip;
   }
   apply_timestamp_threshold = true;
@@ -539,8 +574,9 @@ bool CommandPull::Pull(const shash::Any &catalog_hash,
   // included subtree are replicated in full, which keeps navigation intact.
   {
     LogCvmfs(kLogCvmfs, kLogStdout | kLogNoLinebreak,
-             "  Processing chunks [%" PRIu64 " registered chunks]: ",
-             catalog->GetNumChunks());
+             "  Processing chunks [%" PRIu64 " registered chunks] "
+             "of catalog %s: ",
+             catalog->GetNumChunks(), catalog_hash.ToString().c_str());
     retval = catalog->AllChunksBegin();
     if (!retval) {
       LogCvmfs(kLogCvmfs, kLogStderr, "failed to gather chunks");
@@ -584,6 +620,8 @@ bool CommandPull::Pull(const shash::Any &catalog_hash,
   } else {
     Store(file_catalog_vanilla, catalog_hash);
   }
+  if (revisit)
+    processed_catalogs.insert(catalog_hash);
   return true;
 
 pull_cleanup:
