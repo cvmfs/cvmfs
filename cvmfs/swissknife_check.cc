@@ -276,6 +276,14 @@ bool CommandCheck::InspectReflog(const shash::Any &reflog_hash,
     return false;
   }
 
+  if (!manifest->config_object().IsNull()
+      && !reflog->ContainsConfigObject(manifest->config_object())) {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "failed to find config object hash %s in .cvmfsreflog",
+             manifest->config_object().ToString().c_str());
+    return false;
+  }
+
   return true;
 }
 
@@ -1096,6 +1104,20 @@ int CommandCheck::Main(const swissknife::ArgumentList &args) {
     if (tmp_file == "") {
       LogCvmfs(kLogCvmfs, kLogStderr, "failed to load repository metainfo %s",
                manifest->meta_info().ToString().c_str());
+      return 1;
+    }
+    unlink(tmp_file.c_str());
+  }
+
+  if (!manifest->config_object().IsNull()) {
+    string tmp_file;
+    if (!is_remote_)
+      tmp_file = DecompressPiece(manifest->config_object());
+    else
+      tmp_file = DownloadPiece(manifest->config_object());
+    if (tmp_file == "") {
+      LogCvmfs(kLogCvmfs, kLogStderr, "failed to load config object %s",
+               manifest->config_object().ToString().c_str());
       return 1;
     }
     unlink(tmp_file.c_str());
