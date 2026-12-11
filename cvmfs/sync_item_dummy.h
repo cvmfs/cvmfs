@@ -5,6 +5,8 @@
 #ifndef CVMFS_SYNC_ITEM_DUMMY_H_
 #define CVMFS_SYNC_ITEM_DUMMY_H_
 
+#include <unistd.h>
+
 #include <ctime>
 #include <string>
 
@@ -165,8 +167,13 @@ class SyncItemDummyDir : public SyncItemNative {
     scratch_stat_.obtained = true;
     scratch_stat_.stat.st_mode = kPermision;
     scratch_stat_.stat.st_nlink = 1;
-    scratch_stat_.stat.st_uid = uid;
-    scratch_stat_.stat.st_gid = gid;
+    // (uid_t)-1 / (gid_t)-1 is the "preserve tarball ownership" sentinel
+    // (e.g. `cvmfs_server ingest -k`). Since synthetic parent directories have
+    // no tar entry of their own, fall back to the current process owner.
+    scratch_stat_.stat.st_uid = (uid != static_cast<uid_t>(-1)) ? uid
+                                                                : getuid();
+    scratch_stat_.stat.st_gid = (gid != static_cast<gid_t>(-1)) ? gid
+                                                                : getgid();
   }
 
  private:

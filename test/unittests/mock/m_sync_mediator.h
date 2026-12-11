@@ -7,9 +7,11 @@
 #ifndef TEST_UNITTESTS_MOCK_M_SYNC_MEDIATOR_H_
 #define TEST_UNITTESTS_MOCK_M_SYNC_MEDIATOR_H_
 
+#include <map>
 #include <memory>
 #include <string>
 
+#include "directory_entry.h"
 #include "ingestion/ingestion_source.h"
 #include "sync_item.h"
 #include "sync_mediator.h"
@@ -52,8 +54,10 @@ class MockSyncMediator : public AbstractSyncMediator {
     return true;
   }
 
-  virtual void AddUnmaterializedDirectory(SharedPtr<SyncItem> /* entry */) {
+  virtual void AddUnmaterializedDirectory(SharedPtr<SyncItem> entry) {
     n_dir++;
+    dir_entries[entry->GetRelativePath()] = entry->CreateBasicCatalogDirent(
+        false);
   }
 
   virtual void EnterDirectory(SharedPtr<SyncItem> /* entry */) { }
@@ -73,6 +77,7 @@ class MockSyncMediator : public AbstractSyncMediator {
   int n_dir;
   int n_remove;
   bool last_fast_delete;
+  std::map<std::string, catalog::DirectoryEntryBase> dir_entries;
 };  // class MockSyncMediator
 
 }  // namespace publish
