@@ -569,6 +569,27 @@ string CommandOverlay::GenerateRunscript(const vector<string> &entrypoint,
 }
 
 
+string CommandOverlay::GenerateLabelsJson(const JSON *labels,
+                                          const string &arch) {
+  // Apptainer adds build labels to every image it converts, so its sandboxes
+  // never have empty inspect attributes (which e.g. cwltool rejects).  Only
+  // the reproducible ones are added here: a build date would change the
+  // content hash on every conversion.  Image labels take precedence.
+  JSON out = JSON::object();
+  out["org.label-schema.schema-version"] = "1.0";
+  if (!arch.empty())
+    out["org.label-schema.build-arch"] = arch;
+  if (labels != NULL && labels->is_object()) {
+    for (JSON::const_iterator it = labels->begin(); it != labels->end(); ++it) {
+      if (it.value().is_string())
+        out[it.key()] = it.value().get<string>();
+    }
+  }
+  // Same layout as Apptainer's OCI build: tab-indented object
+  return out.dump(1, '\t') + "\n";
+}
+
+
 string CommandOverlay::GenerateEnvScript(const vector<string> &env) {
   string script = "#!/bin/sh\n";
   for (size_t i = 0; i < env.size(); ++i) {
@@ -637,7 +658,8 @@ class SingularitySpoolerSink {
 OverlayEntry CommandOverlay::MakeFileEntry(const string &path,
                                            const string &parent,
                                            const string &content,
-                                           upload::Spooler *spooler) {
+                                           upload::Spooler *spooler,
+                                           mode_t mode) {
   // Process the content through the spooler to get a content hash.
   // We use a StringIngestionSource so no temp file is needed.
   // The spooler is used in a synchronous fashion: process one file,
@@ -664,7 +686,7 @@ OverlayEntry CommandOverlay::MakeFileEntry(const string &path,
   oe.is_whiteout = false;
   oe.is_opaque_dir = false;
   oe.entry.name_ = NameString(GetFileName(path));
-  oe.entry.mode_ = S_IFREG | 0755;
+  oe.entry.mode_ = S_IFREG | mode;
   oe.entry.uid_ = 0;
   oe.entry.gid_ = 0;
   oe.entry.size_ = content.size();
@@ -728,6 +750,13 @@ bool CommandOverlay::InjectSingularityDotfiles(
   vector<string> entrypoint;
   vector<string> cmd;
   vector<string> env;
+  const JSON *labels = NULL;
+  string arch;
+
+  const JSON *arch_str = JsonDocument::SearchInObject(
+      json->root(), "architecture", JSON_STRING);
+  if (arch_str != NULL)
+    arch = arch_str->get<string>();
 
   const JSON *config_obj = JsonDocument::SearchInObject(json->root(), "config",
                                                         JSON_OBJECT);
@@ -759,12 +788,14 @@ bool CommandOverlay::InjectSingularityDotfiles(
           env.push_back(it->get<string>());
       }
     }
+    labels = JsonDocument::SearchInObject(config_obj, "Labels", JSON_OBJECT);
   }
 
   LogCvmfs(kLogCvmfs, kLogStdout,
            "Injecting Singularity dotfiles (Entrypoint: %zu, Cmd: %zu, "
-           "Env: %zu entries)",
-           entrypoint.size(), cmd.size(), env.size());
+           "Env: %zu, Labels: %zu entries)",
+           entrypoint.size(), cmd.size(), env.size(),
+           labels != NULL ? labels->size() : static_cast<size_t>(0));
 
   // ---------------------------------------------------------------
   // 2.  Create directory entries
@@ -840,6 +871,11 @@ bool CommandOverlay::InjectSingularityDotfiles(
   (*merged)[".singularity.d/env/10-docker2singularity.sh"] = MakeFileEntry(
       ".singularity.d/env/10-docker2singularity.sh", ".singularity.d/env",
       env_script, spooler);
+
+  // Read by `apptainer inspect`
+  (*merged)[".singularity.d/labels.json"] = MakeFileEntry(
+      ".singularity.d/labels.json", ".singularity.d",
+      GenerateLabelsJson(labels, arch), spooler, 0644);
 
   // ---------------------------------------------------------------
   // 4.  Create symlinks
