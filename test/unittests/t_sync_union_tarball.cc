@@ -294,4 +294,37 @@ TEST_F(T_SyncUnionTarball, AcceptsArchiveRoot) {
   EXPECT_EQ(2, m_sync_mediator_->n_reg);
 }
 
+// libarchive treats input ending at a block boundary as the end of the archive
+TEST_F(T_SyncUnionTarball, RejectsMissingEndOfArchiveMarker) {
+  std::vector<TarMember> members;
+  members.push_back(TarMember("a/", AE_IFDIR, 0755));
+  members.push_back(TarMember("a/file", AE_IFREG));
+  const std::string tar_filename = WriteTarFile(BuildTar(members, false));
+  publish::SyncUnionTarball sync_union(m_sync_mediator_.get(), "", tar_filename,
+                                       "base", -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  EXPECT_THROW(sync_union.Traverse(), std::runtime_error);
+}
+
+TEST_F(T_SyncUnionTarball, AcceptsSingleZeroBlockMarker) {
+  std::vector<TarMember> members;
+  members.push_back(TarMember("file", AE_IFREG));
+  const std::string tar_filename = WriteTarFile(BuildTar(members, false)
+                                                + std::string(512, '\0'));
+  publish::SyncUnionTarball sync_union(m_sync_mediator_.get(), "", tar_filename,
+                                       "base", -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  sync_union.Traverse();
+  EXPECT_EQ(1, m_sync_mediator_->n_reg);
+}
+
+TEST_F(T_SyncUnionTarball, AcceptsEmptyInput) {
+  const std::string tar_filename = WriteTarFile("");
+  publish::SyncUnionTarball sync_union(m_sync_mediator_.get(), "", tar_filename,
+                                       "base", -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  sync_union.Traverse();
+  EXPECT_EQ(0, m_sync_mediator_->n_reg);
+}
+
 }  // namespace

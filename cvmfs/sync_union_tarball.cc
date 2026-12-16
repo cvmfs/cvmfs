@@ -193,6 +193,11 @@ void SyncUnionTarball::Traverse() {
       }
 
       case ARCHIVE_EOF: {
+        if (!HasEndOfArchiveMarker()) {
+          PANIC(kLogStderr,
+                "The tar end-of-archive marker is missing, the archive is "
+                "probably truncated");
+        }
         if (create_catalog_on_root_ && (base_directory_ != "/")) {
           CreateDirectories(base_directory_);  // necessary for empty archives
           const SharedPtr<SyncItem> catalog = SharedPtr<SyncItem>(
@@ -376,6 +381,19 @@ bool SyncUnionTarball::HasDotComponent(const std::string &path) {
       return true;
   }
   return false;
+}
+
+/**
+ * libarchive also reports the end of a tar archive when the input stops at a
+ * block boundary, as happens when a stream is cut short.  The end-of-archive
+ * marker (blocks of zeros) is consumed when it is found, so the archive only
+ * ended properly if the input moved past the start of the last header read.
+ * Empty input is accepted as an empty archive.
+ */
+bool SyncUnionTarball::HasEndOfArchiveMarker() const {
+  if (archive_format(src) == ARCHIVE_FORMAT_EMPTY)
+    return true;
+  return archive_filter_bytes(src, 0) > archive_read_header_position(src);
 }
 
 void SyncUnionTarball::PostUpload() {
