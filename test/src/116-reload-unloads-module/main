@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+cvmfs_test_name="Reload unloads the previous Fuse module"
+cvmfs_test_autofs_on_startup=false
+cvmfs_test_suites="quick"
+
+TEST116_REPO=grid.cern.ch
+TEST116_MOUNTPOINT=/cvmfs/grid.cern.ch
+
+cvmfs_run_test() {
+  logfile=$1
+
+  # dlclose() semantics are glibc specific
+  if running_on_osx; then
+    echo "Skipping test on macOS"
+    return 0
+  fi
+
+  echo "*** mount $TEST116_REPO"
+  cvmfs_mount $TEST116_REPO || return 1
+  local pid
+  pid=$(get_xattr pid $TEST116_MOUNTPOINT)
+  local module
+  module=$(sudo awk '$6 ~ /libcvmfs_(fuse3|nfs)(_debug)?\.so/ {print $6; exit}' \
+           /proc/$pid/maps)
+  echo "*** pid $pid runs $module"
+  [ -n "$module" ] || return 2
+
+  # glibc never unloads a library that defines an STB_GNU_UNIQUE symbol
+  if command -v readelf > /dev/null; then
+    echo "*** check that $module defines no unique symbols"
+    if readelf --dyn-syms -W "$module" | awk '$5 == "UNIQUE"' | grep .; then
+      return 3
+    fi
+  fi
+
+  local output
+  for i in 1 2; do
+    echo "*** reload $TEST116_REPO ($i)"
+    output=$(sudo cvmfs_config reload $TEST116_REPO 2>&1)
+    echo "$output"
+    if echo "$output" | grep -q "could not be unloaded"; then
+      return 4
+    fi
+    [ "$(get_xattr pid $TEST116_MOUNTPOINT)" = "$pid" ] || return 5
+    ls $TEST116_MOUNTPOINT > /dev/null || return 6
+  done
+
+  return 0
+}
