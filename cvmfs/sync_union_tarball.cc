@@ -25,6 +25,7 @@
 #include "util/fs_traversal.h"
 #include "util/posix.h"
 #include "util/smalloc.h"
+#include "util/string.h"
 
 namespace publish {
 
@@ -238,6 +239,12 @@ void SyncUnionTarball::Traverse() {
 void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
   std::string archive_file_path(archive_entry_pathname(entry));
   archive_file_path = SanitizePath(archive_file_path);
+  if (HasDotComponent(archive_file_path)) {
+    PANIC(kLogStderr,
+          "Refusing archive entry '%s': '.' and '..' path components are not "
+          "allowed",
+          archive_entry_pathname(entry));
+  }
 
   const std::string complete_path = base_directory_ != "/"
                                         ? MakeCanonicalPath(base_directory_
@@ -260,6 +267,12 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
   if (NULL != archive_entry_hardlink(entry)) {
     const std::string hardlink_name(
         SanitizePath(archive_entry_hardlink(entry)));
+    if (HasDotComponent(hardlink_name)) {
+      PANIC(kLogStderr,
+            "Refusing hard link '%s' to '%s': '.' and '..' path components "
+            "are not allowed",
+            archive_entry_pathname(entry), archive_entry_hardlink(entry));
+    }
     const std::string hardlink = base_directory_ != "/"
                                      ? base_directory_ + "/" + hardlink_name
                                      : hardlink_name;
@@ -336,6 +349,9 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
 }
 
 std::string SyncUnionTarball::SanitizePath(const std::string &path) {
+  // The root of the archive, as written by e.g. Python's tarfile
+  if (path == ".")
+    return "";
   if (path.length() >= 2) {
     if (path[0] == '.' && path[1] == '/') {
       return path.substr(2);
@@ -347,6 +363,19 @@ std::string SyncUnionTarball::SanitizePath(const std::string &path) {
     }
   }
   return path;
+}
+
+/**
+ * Paths from the archive are added to the catalog verbatim, so "." and ".."
+ * are not resolved but would end up as entries with these names.
+ */
+bool SyncUnionTarball::HasDotComponent(const std::string &path) {
+  const std::vector<std::string> components = SplitString(path, '/');
+  for (unsigned i = 0; i < components.size(); ++i) {
+    if (components[i] == "." || components[i] == "..")
+      return true;
+  }
+  return false;
 }
 
 void SyncUnionTarball::PostUpload() {

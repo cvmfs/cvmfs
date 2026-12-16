@@ -2,6 +2,8 @@
  * This file is part of the CernVM File System.
  */
 
+#include <archive.h>
+#include <archive_entry.h>
 #include <gtest/gtest.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -9,7 +11,9 @@
 #include <cassert>
 #include <cstdio>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "aux/tar_files.h"
 #include "mock/m_sync_mediator.h"
@@ -39,11 +43,63 @@ class T_SyncUnionTarball : public ::testing::Test {
     return tmp_tar_filename_;
   }
 
+  std::string WriteTarFile(const std::string &data_binary) {
+    return CreateTarFile("tar.tar", Base64(data_binary));
+  }
+
   virtual void TearDown() { unlink(tmp_tar_filename_.c_str()); }
 
   std::unique_ptr<publish::MockSyncMediator> m_sync_mediator_;
   std::string tmp_tar_filename_;
 };
+
+struct TarMember {
+  TarMember(const std::string &p, mode_t t, mode_t m = 0644,
+            const std::string &l = "")
+      : path(p), type(t), perm(m), link(l) { }
+  std::string path;
+  mode_t type;  ///< AE_IFREG, AE_IFDIR, ... or 0 for a hard link to `link`
+  mode_t perm;
+  std::string link;
+};
+
+/**
+ * Builds a tar archive with empty members.  If end_marker is false the
+ * archive stops right after the last member, as if the stream was cut at a
+ * block boundary.
+ */
+std::string BuildTar(const std::vector<TarMember> &members,
+                     bool end_marker = true) {
+  std::vector<char> buffer(1 << 20);
+  size_t used = 0;
+  struct archive *a = archive_write_new();
+  assert(archive_write_set_format_pax_restricted(a) == ARCHIVE_OK);
+  // Unblocked writes so that `used` is exact after each member
+  assert(archive_write_set_bytes_per_block(a, 0) == ARCHIVE_OK);
+  assert(archive_write_open_memory(a, &buffer[0], buffer.size(), &used)
+         == ARCHIVE_OK);
+  for (unsigned i = 0; i < members.size(); ++i) {
+    const TarMember &m = members[i];
+    struct archive_entry *entry = archive_entry_new();
+    archive_entry_set_pathname(entry, m.path.c_str());
+    if (m.type == 0) {
+      archive_entry_set_filetype(entry, AE_IFREG);
+      archive_entry_set_hardlink(entry, m.link.c_str());
+    } else {
+      archive_entry_set_filetype(entry, m.type);
+      if (m.type == AE_IFLNK)
+        archive_entry_set_symlink(entry, m.link.c_str());
+    }
+    archive_entry_set_perm(entry, m.perm);
+    archive_entry_set_size(entry, 0);
+    assert(archive_write_header(a, entry) == ARCHIVE_OK);
+    archive_entry_free(entry);
+  }
+  const size_t members_end = used;
+  assert(archive_write_close(a) == ARCHIVE_OK);
+  archive_write_free(a);
+  return std::string(&buffer[0], end_marker ? used : members_end);
+}
 
 struct TraverseCtx {
   publish::SyncUnionTarball *sync_union;
@@ -190,6 +246,52 @@ TEST_F(T_SyncUnionTarball, FastDeleteMultiplePaths) {
   // Verify Remove was called twice, both with fast_delete=true
   EXPECT_EQ(2, m_sync_mediator_->n_remove);
   EXPECT_TRUE(m_sync_mediator_->last_fast_delete);
+}
+
+// Archive paths are added to the catalog verbatim, so "." and ".." components
+// would end up as entries with these names instead of being resolved
+TEST_F(T_SyncUnionTarball, RejectsDotComponents) {
+  const char *paths[] = {"../escape", "a/../../escape", "a/..",
+                         "a/./b",     "./../escape",    "/../escape"};
+  for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    SCOPED_TRACE(paths[i]);
+    std::vector<TarMember> members;
+    members.push_back(TarMember("a/", AE_IFDIR, 0755));
+    members.push_back(TarMember(paths[i], AE_IFREG));
+    const std::string tar_filename = WriteTarFile(BuildTar(members));
+    publish::MockSyncMediator mediator;
+    publish::SyncUnionTarball sync_union(&mediator, "", tar_filename, "base",
+                                         -1u, -1u, "", false);
+    EXPECT_TRUE(sync_union.Initialize());
+    EXPECT_THROW(sync_union.Traverse(), std::runtime_error);
+  }
+}
+
+TEST_F(T_SyncUnionTarball, RejectsDotComponentsInHardlinkTarget) {
+  std::vector<TarMember> members;
+  members.push_back(TarMember("a", 0, 0644, "../outside"));
+  const std::string tar_filename = WriteTarFile(BuildTar(members));
+  publish::SyncUnionTarball sync_union(m_sync_mediator_.get(), "", tar_filename,
+                                       "base", -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  EXPECT_THROW(sync_union.Traverse(), std::runtime_error);
+}
+
+// GNU tar writes "./" for the root of the archive and Python's tarfile "."
+TEST_F(T_SyncUnionTarball, AcceptsArchiveRoot) {
+  std::vector<TarMember> members;
+  members.push_back(TarMember(".", AE_IFDIR, 0755));
+  members.push_back(TarMember("./", AE_IFDIR, 0755));
+  members.push_back(TarMember("./a/", AE_IFDIR, 0755));
+  members.push_back(TarMember("./a/file", AE_IFREG));
+  members.push_back(TarMember("./a/link", 0, 0644, "./a/file"));
+  members.push_back(TarMember("b..c", AE_IFREG));
+  const std::string tar_filename = WriteTarFile(BuildTar(members));
+  publish::SyncUnionTarball sync_union(m_sync_mediator_.get(), "", tar_filename,
+                                       "base", -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  sync_union.Traverse();
+  EXPECT_EQ(2, m_sync_mediator_->n_reg);
 }
 
 }  // namespace
