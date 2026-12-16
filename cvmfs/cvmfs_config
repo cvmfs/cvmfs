@@ -1515,6 +1515,21 @@ _cvmfs_is_libfuse2_pid() {
   grep -qE 'libcvmfs_fuse(_debug)?\.so' "/proc/$pid/maps" 2>/dev/null
 }
 
+_cvmfs_reload_check_module() {
+  # A Fuse module that could not be unloaded keeps running after the reload,
+  # mapped from the library file that a package upgrade has since replaced.
+  local fqrn="$1"
+  local pid="$2"
+  [ "x$sys_arch" = "xLinux" ] || return 0
+  [ -n "$pid" ] && [ -r "/proc/$pid/maps" ] || return 0
+  grep -qE 'libcvmfs_(fuse3|nfs)(_debug)?\.so[^ ]* \(deleted\)$' \
+    "/proc/$pid/maps" 2>/dev/null || return 0
+  echo "WARNING: ${fqrn} (pid ${pid}) still runs the Fuse module of a" \
+       "previously installed version; unmount and remount it to switch to" \
+       "the installed version." 1>&2
+  return 1
+}
+
 _cvmfs_reload_pause() {
   # Helper function to put a particular repository in sleep mode
   local mountpoint="$1"
@@ -1599,7 +1614,9 @@ cvmfs_reload() {
     fi
 
     cvmfs2 __RELOAD__ ${CVMFS_RELOAD_SOCKETS}/cvmfs.$fqrn ${debug_flag}
-    return $?
+    local retval=$?
+    _cvmfs_reload_check_module "$fqrn" "$pid"
+    return $retval
   fi
 
   # Organized reload of all repositories
@@ -1725,6 +1742,12 @@ cvmfs_reload() {
     done
   fi
   wait
+
+  for m in $mount_list; do
+    get_attr fqrn "$m"; fqrn=$attr_value
+    get_attr pid "$m"; pid=$attr_value
+    [ -n "$fqrn" ] && _cvmfs_reload_check_module "$fqrn" "$pid"
+  done
 
   return $RETVAL
 }
