@@ -1374,7 +1374,7 @@ bool MountPoint::CreateCatalogManager() {
     boot_error_ += ". Server chain: ";
 
     for(auto url :host_chain){
-      boot_error_+=url+"|";
+      boot_error_+=url+";";
     }
     return false;
   }
