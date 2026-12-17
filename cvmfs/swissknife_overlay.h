@@ -16,6 +16,8 @@
 #ifndef CVMFS_SWISSKNIFE_OVERLAY_H_
 #define CVMFS_SWISSKNIFE_OVERLAY_H_
 
+#include <sys/types.h>
+
 #include <map>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "catalog.h"
 #include "catalog_mgr_rw.h"
 #include "directory_entry.h"
+#include "json_document.h"
 #include "swissknife.h"
 #include "upload.h"
 #include "xattr.h"
@@ -162,7 +165,8 @@ class CommandOverlay : public Command {
   static OverlayEntry MakeFileEntry(const std::string &path,
                                     const std::string &parent,
                                     const std::string &content,
-                                    upload::Spooler *spooler);
+                                    upload::Spooler *spooler,
+                                    mode_t mode = 0755);
 
   /**
    * Helper: create an OverlayEntry for a symlink.
@@ -193,6 +197,13 @@ class CommandOverlay : public Command {
    */
   static std::string GenerateEnvScript(
       const std::vector<std::string> &env);
+
+  /**
+   * Generate .singularity.d/labels.json from OCI config.Labels (may be NULL)
+   * plus Apptainer-style build labels.  Non-string values are dropped.
+   */
+  static std::string GenerateLabelsJson(const JSON *labels,
+                                        const std::string &arch);
 };
 
 }  // namespace swissknife
