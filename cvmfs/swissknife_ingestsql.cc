@@ -29,19 +29,21 @@
 #include "upload.h"
 #include "util/logging.h"
 
-#define CHECK_SQLITE_ERROR(ret, expected)                         \
-  do {                                                            \
-    if ((ret) != expected) {                                      \
-      LogCvmfs(kLogCvmfs, kLogStderr, "SQLite error: %d", (ret)); \
-      assert(0);                                                  \
-    }                                                             \
+#define CHECK_SQLITE_ERROR(ret, expected)                            \
+  do {                                                               \
+    const int sqlite_result = (ret);                                \
+    if (sqlite_result != (expected)) {                              \
+      LogCvmfs(kLogCvmfs, kLogStderr, "SQLite error: %d",          \
+               sqlite_result);                                      \
+      abort();                                                       \
+    }                                                                \
   } while (0)
 
 #define CUSTOM_ASSERT(check, msg, ...)                     \
   do {                                                     \
     if (!(check)) {                                        \
       LogCvmfs(kLogCvmfs, kLogStderr, msg, ##__VA_ARGS__); \
-      assert(0);                                           \
+      abort();                                             \
     }                                                      \
   } while (0)
 
@@ -70,6 +72,7 @@ static string g_s3_file;
 static time_t g_last_lease_refresh = 0;
 static bool g_stop_refresh = false;
 static string g_wait_for_update;
+static int g_wait_for_update_timeout_sec = -1;
 static int64_t g_priority = 0;
 static bool g_add_missing_catalogs = false;
 static string get_lease_from_paths(vector<string> paths);
@@ -102,7 +105,7 @@ static bool isDatabaseMarkedComplete(const char *dbfile);
 static void setDatabaseMarkedComplete(const char *dbfile);
 
 static void invalidate_manifest(std::string proxy_list, std::string url);
-static void wait_for_update(std::string path, long revision);
+static int wait_for_update(std::string path, long revision, int timeout_sec);
 
 extern "C" void *lease_refresh_thread(void *payload);
 
@@ -244,7 +247,8 @@ static uint64_t make_commit_on_gateway(const std::string &old_root_hash,
                               + "\",\n\"priority\": " + priorityStr + "}";
 
   return MakeEndRequest("POST", g_gateway_key_id, g_gateway_secret,
-                        g_session_token, g_gateway_url, payload, &buffer, true /*expect_final_revision*/);
+                        g_session_token, g_gateway_url, payload, &buffer,
+                        true /*expect_final_revision*/);
 }
 
 static void refresh_lease() {
@@ -255,7 +259,8 @@ static void refresh_lease() {
   }
 
   if (MakeEndRequest("PATCH", g_gateway_key_id, g_gateway_secret,
-                     g_session_token, g_gateway_url, "", &buffer, false /*expect_final_revision*/)) {
+                     g_session_token, g_gateway_url, "", &buffer,
+                     false /*expect_final_revision*/)) {
     const int ret = ParseDropReply(buffer);
     if (kLeaseReplySuccess == ret) {
       LogCvmfs(kLogCvmfs, kLogVerboseMsg, "Lease refreshed");
@@ -277,7 +282,8 @@ static void refresh_lease() {
 static void cancel_lease() {
   CurlBuffer buffer;
   if (MakeEndRequest("DELETE", g_gateway_key_id, g_gateway_secret,
-                     g_session_token, g_gateway_url, "", &buffer, false /*expect_final_revision*/)) {
+                     g_session_token, g_gateway_url, "", &buffer,
+                     false /*expect_final_revision*/)) {
     const int ret = ParseDropReply(buffer);
     if (kLeaseReplySuccess == ret) {
       LogCvmfs(kLogCvmfs, kLogStdout, "Lease cancelled");
@@ -436,9 +442,7 @@ static XattrList marshal_xattrs(const char *acl_string) {
   if (ret) {
     LogCvmfs(kLogCvmfs, kLogStderr,
              "failure of acl_from_text_to_xattr_value(%s)", acl_string);
-    assert(
-        0);  // TODO(vavolkl): incorporate error handling other than asserting
-    return aclobj;
+    abort();
   }
   if (!equiv_mode) {
     CUSTOM_ASSERT(
@@ -541,6 +545,17 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
 
   if (args.find('B') != args.end()) {
     g_wait_for_update = *args.find('B')->second;
+
+    if (args.find('W') != args.end()) {
+      const char *arg = (*args.find('W')->second).c_str();
+      char *at_null_terminator_if_number;
+      g_wait_for_update_timeout_sec = strtoll(arg, &at_null_terminator_if_number, 10);
+      if (*at_null_terminator_if_number != '\0') {
+        LogCvmfs(kLogCvmfs, kLogStderr,
+                 "'W' parameter value '%s' parsing failed", arg);
+        return 1;
+      }
+    }
   }
 
   if (args.find('P') != args.end()) {
@@ -764,10 +779,10 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
   upload::SpoolerDefinition const spooler_definition_catalogs(
       spooler_definition.Dup2DefaultCompression());
 
-  UniquePtr<upload::Spooler> const spooler_catalogs(
+  std::unique_ptr<upload::Spooler> const spooler_catalogs(
       upload::Spooler::Construct(spooler_definition_catalogs, nullptr));
 
-  if (!spooler_catalogs.IsValid()) {
+  if (spooler_catalogs.get() == nullptr) {
     LogCvmfs(kLogCvmfs, kLogStderr, "spooler_catalogs invalid");
     cancel_lease();
     return 1;
@@ -783,11 +798,11 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
     return 1;
   }
 
-  UniquePtr<manifest::Manifest> manifest;
+  std::unique_ptr<manifest::Manifest> manifest;
 
-  manifest = FetchRemoteManifest(stratum0, repo_name, shash::Any());
+  manifest.reset(FetchRemoteManifest(stratum0, repo_name, shash::Any()));
 
-  if (!manifest.IsValid()) {
+  if (manifest.get() == nullptr) {
     LogCvmfs(kLogCvmfs, kLogStderr, "manifest invalid");
     cancel_lease();
     return 1;
@@ -839,8 +854,8 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
   bool const is_balanced = false;
 
   catalog::WritableCatalogManager catalog_manager(
-      base_hash, stratum0, dir_temp, spooler_catalogs.weak_ref(),
-      download_manager(), false, SyncParameters::kDefaultNestedKcatalogLimit,
+      base_hash, stratum0, dir_temp, spooler_catalogs.get(), download_manager(),
+      false, SyncParameters::kDefaultNestedKcatalogLimit,
       SyncParameters::kDefaultRootKcatalogLimit,
       SyncParameters::kDefaultFileMbyteLimit, statistics(), is_balanced,
       SyncParameters::kDefaultMaxWeight, SyncParameters::kDefaultMinWeight,
@@ -867,7 +882,7 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
 
   // commit changes
   LogCvmfs(kLogCvmfs, kLogStdout, "Committing changes...");
-  if (!catalog_manager.Commit(false, false, manifest.weak_ref())) {
+  if (!catalog_manager.Commit(false, false, manifest.get())) {
     LogCvmfs(kLogCvmfs, kLogStderr, "something went wrong during sync");
     cancel_lease();
     return 1;
@@ -912,7 +927,10 @@ int swissknife::IngestSQL::Main(const swissknife::ArgumentList &args) {
 
   if (g_wait_for_update != "") {
     invalidate_manifest(proxy, stratum0 + "/.cvmfspublished");
-    wait_for_update(g_wait_for_update, g_final_revision);
+    const int ret = wait_for_update(g_wait_for_update, g_final_revision, g_wait_for_update_timeout_sec);
+    if (ret) {
+      return ret;
+    }
   }
 
   if (check_completed_graft_property) {
@@ -1066,7 +1084,8 @@ int swissknife::IngestSQL::do_additions(
       bool exists = false;
       exists = catalog_manager.LookupDirEntry(
           MakeCatalogPath(curr_dir), catalog::kLookupDefault, &dir_entry);
-      assert(exists);  // the dir must exist at this point
+      CUSTOM_ASSERT(exists, "Directory %s is missing from the catalog",
+                    curr_dir.c_str());
       if (dir_entry.IsNestedCatalogMountpoint()
           || dir_entry.IsNestedCatalogRoot()) {
         catalog_manager.AddCatalogToQueue(curr_dir);
@@ -1761,19 +1780,32 @@ static void invalidate_manifest(std::string proxy_list, std::string url) {
 }
 
 
-static void wait_for_update(std::string path, long revision) {
+static int wait_for_update(std::string path, long revision, int timeout_sec) {
   char val[101];
   memset(val, 0, 101);
   long current = -1;
   DIR *d;
+  time_t waiting_since;
+  if (timeout_sec >= 0) {
+    waiting_since = time(NULL);
+  }
+
   while (-1 != getxattr(path.c_str(), "user.revision", val, 100)) {
-    const long x = atol(val);
+    long const x = atol(val);
     if (x >= revision) {
       LogCvmfs(kLogCvmfs, kLogStdout, "Mount reached revision %ld", x);
-      return;
+      return 0;
     } else if (x != current) {
       current = x;
       LogCvmfs(kLogCvmfs, kLogStdout, "Mount at revision %ld, waiting..", x);
+    }
+
+    if (timeout_sec >= 0) {
+      int const waited_seconds = time(NULL) - waiting_since;
+      if ((waited_seconds >= 0) && (waited_seconds > timeout_sec)) {
+        LogCvmfs(kLogCvmfs, kLogStdout, "Out of time waiting for the mount to reach revision %ld (waited %u seconds)", revision, waited_seconds);
+        return 1;
+      }
     }
     sleep(1);
     d = opendir(path.c_str());
@@ -1784,4 +1816,5 @@ static void wait_for_update(std::string path, long revision) {
   LogCvmfs(kLogCvmfs, kLogStdout,
            "Unable to query user.revision xattr of [%s]: errno: %d",
            path.c_str(), errno);
+  return 2;
 }

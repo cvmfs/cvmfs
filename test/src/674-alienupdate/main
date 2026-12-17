@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Apply updates on shared alien cache"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -10,11 +10,9 @@ cleanup() {
   echo "running cleanup()"
   if [ ! -z $CVMFS_TEST_674_MOUNTPOINT_A ]; then
     sudo fusermount -u $CVMFS_TEST_674_MOUNTPOINT_A
-    sudo umount        $CVMFS_TEST_674_MOUNTPOINT_A
   fi
   if [ ! -z $CVMFS_TEST_674_MOUNTPOINT_B ]; then
     sudo fusermount -u $CVMFS_TEST_674_MOUNTPOINT_B
-    sudo umount        $CVMFS_TEST_674_MOUNTPOINT_B
   fi
 }
 

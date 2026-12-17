@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <utility>
+
 #include "catalog_counters.h"
 #include "catalog_sql.h"
 #include "util/posix.h"
@@ -16,7 +18,16 @@ class T_CatalogSql : public ::testing::Test {
   virtual void SetUp() { }
 };
 
+static void RevertToRevision7(catalog::CatalogDatabase *db) {
+  ASSERT_TRUE(
+      sqlite::Sql(db->sqlite_db(),
+                  "UPDATE properties SET value=7 WHERE key='schema_revision';")
+          .Execute());
+}
+
 static void RevertToRevision6(catalog::CatalogDatabase *db) {
+  RevertToRevision7(db);
+
   string table_sql;
   string indexes_sql;
   sqlite::Sql sql_schema(
@@ -127,9 +138,10 @@ static void RevertToRevision1(catalog::CatalogDatabase *db) {
   }
   string table_sql_r1 = ReplaceAll(table_sql, "xattr BLOB,", "");
   ASSERT_NE(table_sql_r1, table_sql);
-  table_sql_r1 = ReplaceAll(table_sql_r1, "CREATE TABLE catalog ",
+  table_sql_r1 = ReplaceAll(std::move(table_sql_r1), "CREATE TABLE catalog ",
                             "CREATE TABLE catalog_r1 ");
-  table_sql_r1 = ReplaceAll(table_sql_r1, "CREATE TABLE \"catalog\" ",
+  table_sql_r1 = ReplaceAll(std::move(table_sql_r1),
+                            "CREATE TABLE \"catalog\" ",
                             "CREATE TABLE catalog_r1 ");
 
   ASSERT_TRUE(sqlite::Sql(db->sqlite_db(), table_sql_r1).Execute());
@@ -169,9 +181,11 @@ static void RevertToRevision0(catalog::CatalogDatabase *db) {
   }
   string table_sql_r1 = ReplaceAll(table_sql, "size INTEGER,", "");
   ASSERT_NE(table_sql_r1, table_sql);
-  table_sql_r1 = ReplaceAll(table_sql_r1, "CREATE TABLE nested_catalogs ",
+  table_sql_r1 = ReplaceAll(std::move(table_sql_r1),
+                            "CREATE TABLE nested_catalogs ",
                             "CREATE TABLE nested_catalogs_r0 ");
-  table_sql_r1 = ReplaceAll(table_sql_r1, "CREATE TABLE \"nested_catalogs\" ",
+  table_sql_r1 = ReplaceAll(std::move(table_sql_r1),
+                            "CREATE TABLE \"nested_catalogs\" ",
                             "CREATE TABLE nested_catalogs_r0 ");
 
   ASSERT_TRUE(sqlite::Sql(db->sqlite_db(), table_sql_r1).Execute());
@@ -197,17 +211,17 @@ TEST_F(T_CatalogSql, SchemaMigration) {
   fclose(ftmp);
   UnlinkGuard unlink_guard(path);
 
-  // Revision 1 --> 7
+  // Revision 1 --> 9
   {
-    UniquePtr<catalog::CatalogDatabase> db(
+    std::unique_ptr<catalog::CatalogDatabase> db(
         catalog::CatalogDatabase::Create(path));
-    ASSERT_TRUE(db.IsValid());
+    ASSERT_TRUE(db.get() != nullptr);
     catalog::Counters counters;
     EXPECT_TRUE(counters.InsertIntoDatabase(*db));
-    RevertToRevision1(db.weak_ref());
+    RevertToRevision1(db.get());
   }
   {
-    UniquePtr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
+    std::unique_ptr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
         path, catalog::CatalogDatabase::kOpenReadWrite));
     sqlite::Sql sql1(db->sqlite_db(), "SELECT COUNT(xattr) FROM catalog;");
     ASSERT_TRUE(sql1.FetchRow());
@@ -216,7 +230,7 @@ TEST_F(T_CatalogSql, SchemaMigration) {
         db->sqlite_db(),
         "SELECT value FROM properties WHERE key='schema_revision'");
     ASSERT_TRUE(sql2.FetchRow());
-    EXPECT_EQ(7, sql2.RetrieveInt(0));
+    EXPECT_EQ(9, sql2.RetrieveInt(0));
     sqlite::Sql sql3(db->sqlite_db(),
                      "SELECT value FROM statistics WHERE counter='self_xattr'");
     ASSERT_TRUE(sql3.FetchRow());
@@ -244,17 +258,17 @@ TEST_F(T_CatalogSql, SchemaMigration) {
     EXPECT_EQ(0, sql8.RetrieveInt(0));
   }
 
-  // Revision 0 --> 7
+  // Revision 0 --> 9
   {
-    UniquePtr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
+    std::unique_ptr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
         path, catalog::CatalogDatabase::kOpenReadWrite));
-    ASSERT_TRUE(db.IsValid());
-    RevertToRevision0(db.weak_ref());
+    ASSERT_TRUE(db.get() != nullptr);
+    RevertToRevision0(db.get());
   }
   {
-    UniquePtr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
+    std::unique_ptr<catalog::CatalogDatabase> db(catalog::CatalogDatabase::Open(
         path, catalog::CatalogDatabase::kOpenReadWrite));
-    ASSERT_TRUE(db.IsValid());
+    ASSERT_TRUE(db.get() != nullptr);
     sqlite::Sql sql1(db->sqlite_db(), "SELECT COUNT(xattr) FROM catalog");
     ASSERT_TRUE(sql1.FetchRow());
     EXPECT_EQ(0, sql1.RetrieveInt(0));
@@ -266,7 +280,7 @@ TEST_F(T_CatalogSql, SchemaMigration) {
         db->sqlite_db(),
         "SELECT value FROM properties WHERE key='schema_revision'");
     ASSERT_TRUE(sql3.FetchRow());
-    EXPECT_EQ(7, sql3.RetrieveInt(0));
+    EXPECT_EQ(9, sql3.RetrieveInt(0));
     sqlite::Sql sql4(db->sqlite_db(),
                      "SELECT value FROM statistics WHERE counter='self_xattr'");
     ASSERT_TRUE(sql4.FetchRow());
@@ -310,3 +324,4 @@ TEST_F(T_CatalogSql, SchemaMigration) {
     EXPECT_EQ(0, sql12.RetrieveInt(0));
   }
 }
+

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # This file
 cvmfs_test_name="Gather garbage collector statistics"
 cvmfs_test_autofs_on_startup=false
@@ -48,9 +48,6 @@ cvmfs_run_test() {
 
   echo "*** disable automatic garbage collection"
   disable_auto_garbage_collection $CVMFS_TEST_REPO || return $?
-
-  echo "*** delete older stats.db files:"
-  rm -vf $CVMFS_TEST_662_DB_PATH
 
   echo "*** starting transaction to edit repository"
   start_transaction $CVMFS_TEST_REPO || return $?

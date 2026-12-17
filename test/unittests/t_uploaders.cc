@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
 
 #include "c_file_sandbox.h"
@@ -17,7 +18,6 @@
 #include "upload_local.h"
 #include "upload_s3.h"
 #include "upload_spooler_definition.h"
-#include "util/atomic.h"
 #include "util/file_guard.h"
 #include "util/logging.h"
 #include "util/posix.h"
@@ -34,9 +34,9 @@ namespace upload {
 class UploadCallbacks {
  public:
   UploadCallbacks() {
-    atomic_init32(&simple_upload_invocations);
-    atomic_init32(&streamed_upload_complete_invocations);
-    atomic_init32(&buffer_upload_complete_invocations);
+    simple_upload_invocations.store(0);
+    streamed_upload_complete_invocations.store(0);
+    buffer_upload_complete_invocations.store(0);
   }
 
   void SimpleUploadClosure(const UploaderResults &results,
@@ -44,14 +44,14 @@ class UploadCallbacks {
     EXPECT_EQ(UploaderResults::kFileUpload, results.type);
     EXPECT_EQ(expected.return_code, results.return_code);
     EXPECT_EQ(expected.local_path, results.local_path);
-    atomic_inc32(&simple_upload_invocations);
+    simple_upload_invocations.fetch_add(1);
   }
 
   void StreamedUploadComplete(const UploaderResults &results, int return_code) {
     EXPECT_EQ(UploaderResults::kChunkCommit, results.type);
     EXPECT_EQ("", results.local_path);
     EXPECT_EQ(return_code, results.return_code);
-    atomic_inc32(&streamed_upload_complete_invocations);
+    streamed_upload_complete_invocations.fetch_add(1);
   }
 
   void BufferUploadComplete(const UploaderResults &results,
@@ -59,13 +59,13 @@ class UploadCallbacks {
     EXPECT_EQ(UploaderResults::kBufferUpload, results.type);
     EXPECT_EQ("", results.local_path);
     EXPECT_EQ(expected.return_code, results.return_code);
-    atomic_inc32(&buffer_upload_complete_invocations);
+    buffer_upload_complete_invocations.fetch_add(1);
   }
 
  public:
-  atomic_int32 simple_upload_invocations;
-  atomic_int32 streamed_upload_complete_invocations;
-  atomic_int32 buffer_upload_complete_invocations;
+  std::atomic<int32_t> simple_upload_invocations;
+  std::atomic<int32_t> streamed_upload_complete_invocations;
+  std::atomic<int32_t> buffer_upload_complete_invocations;
 };
 
 
@@ -83,10 +83,10 @@ class T_Uploaders : public FileSandbox {
  public:
   static const unsigned kTotal429Replies;
   static const unsigned k429ThrottleSec;
-  static atomic_int64 gSeed;
+  static std::atomic<int64_t> gSeed;
   struct StreamHandle {
     StreamHandle() : handle(NULL), content_hash(shash::kMd5) {
-      content_hash.Randomize(atomic_xadd64(&gSeed, 1));
+      content_hash.Randomize(gSeed.fetch_add(1));
     }
 
     UploadStreamHandle *handle;
@@ -97,12 +97,16 @@ class T_Uploaders : public FileSandbox {
   typedef std::vector<std::pair<Buffers, StreamHandle> > BufferStreams;
 
   T_Uploaders()
-      : FileSandbox(string(T_Uploaders::sandbox_path)), uploader_(NULL) { }
+      : FileSandbox(string(T_Uploaders::sandbox_path))
+      , uploader_(NULL)
+      , http_server_(NULL)
+      , s3_handler_data_(NULL) { }
 
  protected:
   AbstractUploader *uploader_;
   UploadCallbacks delegate_;
   MockHTTPServer *http_server_;
+  int *s3_handler_data_;
 
   virtual void SetUp() {
     CreateSandbox(T_Uploaders::tmp_dir);
@@ -127,10 +131,10 @@ class T_Uploaders : public FileSandbox {
     repo_alias = "testdata";
     CreateTempS3ConfigFile(10, 10);
     http_server_ = new MockHTTPServer(CVMFS_S3_TEST_MOCKUP_SERVER_PORT);
-    // Use custom_handler_data to implement S3 retry logic
-    int *custom_handler_data = new int(kTotal429Replies);
+    // Use s3_handler_data_ to implement S3 retry logic
+    s3_handler_data_ = new int(kTotal429Replies);
     http_server_->SetResponseCallback(S3MockupRequestHandler,
-                                      custom_handler_data);
+                                      s3_handler_data_);
     assert(http_server_->Start());
   }
 
@@ -155,6 +159,10 @@ class T_Uploaders : public FileSandbox {
   virtual void TearDown(const type<upload::S3Uploader> type_specifier) {
     // Request S3 mockup server to finish
     assert(http_server_->Stop());
+    delete http_server_;
+    http_server_ = NULL;
+    delete s3_handler_data_;
+    s3_handler_data_ = NULL;
   }
 
 
@@ -474,7 +482,7 @@ bool T_Uploaders<S3Uploader>::IsS3() const {
 }
 
 template<class UploadersT>
-atomic_int64 T_Uploaders<UploadersT>::gSeed = 0;
+std::atomic<int64_t> T_Uploaders<UploadersT>::gSeed(0);
 
 // Shold be larger than the number of regular retries
 template<class UploadersT>
@@ -527,7 +535,7 @@ TYPED_TEST(T_Uploaders, RetrySlow) {
   SetAltLogFunc(NULL);
 
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       small_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 
@@ -562,7 +570,7 @@ TYPED_TEST(T_Uploaders, SimpleFileUpload) {
 
   this->uploader_->WaitForUpload();
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       big_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 }
@@ -579,9 +587,11 @@ TYPED_TEST(T_Uploaders, IngestionSource) {
   close(fd);
   const std::string dest_name = "string";
 
+  // The uploader does not take ownership of the ingestion source
+  StringIngestionSource source(content);
   this->uploader_->UploadIngestionSource(
       dest_name,
-      new StringIngestionSource(content),
+      &source,
       AbstractUploader::MakeClosure(&UploadCallbacks::SimpleUploadClosure,
                                     &this->delegate_,
                                     UploaderResults(0, "MEM")));
@@ -610,7 +620,7 @@ TYPED_TEST(T_Uploaders, PeekIntoStorage) {
   this->uploader_->WaitForUpload();
 
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       small_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 
@@ -637,7 +647,7 @@ TYPED_TEST(T_Uploaders, RemoveFromStorage) {
   this->uploader_->WaitForUpload();
 
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       small_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 
@@ -661,7 +671,7 @@ namespace {
 struct BatchedRemoveCtx {
   AbstractUploader *uploader;
   unsigned num_keys;
-  atomic_int32 done;
+  std::atomic<int32_t> done;
 };
 
 static void *BatchedRemoveWorker(void *arg) {
@@ -670,7 +680,7 @@ static void *BatchedRemoveWorker(void *arg) {
     ctx->uploader->RemoveAsync("regression_" + StringifyInt(i));
   }
   ctx->uploader->WaitForUpload();
-  atomic_inc32(&ctx->done);
+  ctx->done.fetch_add(1);
   return NULL;
 }
 }  // namespace
@@ -698,18 +708,18 @@ TYPED_TEST(T_Uploaders, BatchedRemoveNoDeadlockSlow) {
   BatchedRemoveCtx ctx;
   ctx.uploader = this->uploader_;
   ctx.num_keys = kNumKeys;
-  atomic_init32(&ctx.done);
+  ctx.done.store(0);
 
   pthread_t worker;
   ASSERT_EQ(0, pthread_create(&worker, NULL, BatchedRemoveWorker, &ctx));
 
   unsigned elapsed_ms = 0;
-  while (!atomic_read32(&ctx.done) && elapsed_ms < kTimeoutMs) {
+  while (!ctx.done.load() && elapsed_ms < kTimeoutMs) {
     SafeSleepMs(100);
     elapsed_ms += 100;
   }
 
-  if (!atomic_read32(&ctx.done)) {
+  if (!ctx.done.load()) {
     // Worker is stuck inside RemoveAsync's ++jobs_in_flight_.  The uploader
     // state is unsafe to touch, so report the failure and abort the process
     // rather than risk UB at tear-down or corrupting later tests.
@@ -741,7 +751,7 @@ TYPED_TEST(T_Uploaders, UploadEmptyFile) {
   this->uploader_->WaitForUpload();
 
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       empty_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
   EXPECT_EQ(0, GetFileSize(TestFixture::AbsoluteDestinationPath(dest_name)));
@@ -763,7 +773,7 @@ TYPED_TEST(T_Uploaders, UploadHugeFileSlow) {
   this->uploader_->WaitForUpload();
 
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       huge_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 }
@@ -809,7 +819,7 @@ TYPED_TEST(T_Uploaders, UploadManyFilesSlow) {
   this->uploader_->WaitForUpload();
 
   EXPECT_EQ(number_of_files,
-            atomic_read32(&(this->delegate_.simple_upload_invocations)));
+            (this->delegate_.simple_upload_invocations.load()));
   for (i = files.begin(); i != iend; ++i) {
     EXPECT_TRUE(TestFixture::CheckFile(i->second));
     TestFixture::CompareFileContents(
@@ -826,22 +836,16 @@ TYPED_TEST(T_Uploaders, SingleStreamedUpload) {
   typename TestFixture::Buffers buffers = TestFixture::MakeRandomizedBuffers(
       number_of_buffers, 1337);
 
-  EXPECT_EQ(
-      0, atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      0,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(0, (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(0, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   UploadStreamHandle *handle = this->uploader_->InitStreamedUpload(
-      AbstractUploader::MakeClosure(
-          &UploadCallbacks::StreamedUploadComplete, &this->delegate_, 0));
+      AbstractUploader::MakeClosure(&UploadCallbacks::StreamedUploadComplete,
+                                    &this->delegate_, 0));
   ASSERT_NE(static_cast<UploadStreamHandle *>(NULL), handle);
 
-  EXPECT_EQ(
-      0, atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      0,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(0, (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(0, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   typename TestFixture::Buffers::const_iterator i = buffers.begin();
   typename TestFixture::Buffers::const_iterator iend = buffers.end();
@@ -857,24 +861,18 @@ TYPED_TEST(T_Uploaders, SingleStreamedUpload) {
   }
   this->uploader_->WaitForUpload();
 
-  EXPECT_EQ(
-      number_of_buffers,
-      atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      0,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(number_of_buffers,
+            (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(0, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   shash::Any content_hash(shash::kSha1, 'A');
   content_hash.Randomize(42);
   this->uploader_->ScheduleCommit(handle, content_hash);
   this->uploader_->WaitForUpload();
 
-  EXPECT_EQ(
-      number_of_buffers,
-      atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      1,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(number_of_buffers,
+            (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(1, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   const std::string dest = "data/" + content_hash.MakePath();
   EXPECT_TRUE(TestFixture::CheckFile(dest));
@@ -895,27 +893,21 @@ TYPED_TEST(T_Uploaders, MultipleStreamedUploadSlow) {
       streams = TestFixture::MakeRandomizedBufferStreams(
           number_of_files, max_buffers_per_stream, 42);
 
-  EXPECT_EQ(
-      0, atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      0,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(0, (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(0, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   typename TestFixture::BufferStreams::iterator i = streams.begin();
   typename TestFixture::BufferStreams::const_iterator iend = streams.end();
   for (; i != iend; ++i) {
     UploadStreamHandle *handle = this->uploader_->InitStreamedUpload(
-        AbstractUploader::MakeClosure(
-            &UploadCallbacks::StreamedUploadComplete, &this->delegate_, 0));
+        AbstractUploader::MakeClosure(&UploadCallbacks::StreamedUploadComplete,
+                                      &this->delegate_, 0));
     ASSERT_NE(static_cast<UploadStreamHandle *>(NULL), handle);
     i->second.handle = handle;
   }
 
-  EXPECT_EQ(
-      0, atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      0,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(0, (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(0, (this->delegate_.streamed_upload_complete_invocations.load()));
 
   // go through the handles and schedule buffers for them in a round robin
   // fashion --> we want to test concurrent streamed upload behaviour
@@ -949,12 +941,10 @@ TYPED_TEST(T_Uploaders, MultipleStreamedUploadSlow) {
 
   this->uploader_->WaitForUpload();
 
-  EXPECT_EQ(
-      number_of_buffers,
-      atomic_read32(&(this->delegate_.buffer_upload_complete_invocations)));
-  EXPECT_EQ(
-      number_of_files,
-      atomic_read32(&(this->delegate_.streamed_upload_complete_invocations)));
+  EXPECT_EQ(number_of_buffers,
+            (this->delegate_.buffer_upload_complete_invocations.load()));
+  EXPECT_EQ(number_of_files,
+            (this->delegate_.streamed_upload_complete_invocations.load()));
 
   typename TestFixture::BufferStreams::const_iterator k = streams.begin();
   typename TestFixture::BufferStreams::const_iterator kend = streams.end();
@@ -996,7 +986,7 @@ TYPED_TEST(T_Uploaders, PlaceBootstrappingShortcut) {
   this->uploader_->WaitForUpload();
   EXPECT_TRUE(TestFixture::CheckFile(dest_name));
 
-  EXPECT_EQ(1, atomic_read32(&(this->delegate_.simple_upload_invocations)));
+  EXPECT_EQ(1, (this->delegate_.simple_upload_invocations.load()));
   TestFixture::CompareFileContents(
       big_file_path, TestFixture::AbsoluteDestinationPath(dest_name));
 
@@ -1007,3 +997,4 @@ TYPED_TEST(T_Uploaders, PlaceBootstrappingShortcut) {
 }
 
 }  // namespace upload
+                      

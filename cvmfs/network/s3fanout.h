@@ -11,6 +11,7 @@
 #include <climits>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -18,10 +19,10 @@
 
 #include "dns.h"
 #include "duplex_curl.h"  // IWYU pragma: keep
+#include "duplex_testing.h"
 #include "ssl.h"
 #include "util/concurrency.h"
 #include "util/file_backed_buffer.h"
-#include "util/pointer.h"
 #include "util/prng.h"
 #include "util/single_copy.h"
 #include "util/smalloc.h"
@@ -103,12 +104,12 @@ struct JobInfo : SingleCopy {
     kReqPutHtml,       // HTML file - display instead of downloading
     kReqPutBucket,     // bucket creation
     kReqDelete,
-    kReqDeleteMulti,   // S3 multi-object delete (POST /?delete)
+    kReqDeleteMulti,  // S3 multi-object delete (POST /?delete)
   };
 
   const std::string object_key;
   void *callback;  // Callback to be called when job is finished
-  UniquePtr<FileBackedBuffer> origin;
+  std::unique_ptr<FileBackedBuffer> origin;
 
   // One constructor per destination
   JobInfo(const std::string &object_key,
@@ -235,7 +236,8 @@ class S3FanoutManager : SingleCopy {
   static const char *kCacheControlCas;          // Cache-Control: max-age=259200
   static const unsigned kLowSpeedLimit = 1024;  // Require at least 1kB/s
 
-  std::string MkDotCvmfsCacheControlHeader(unsigned defaultMaxAge=61, int overrideMaxAge=-1);
+  std::string MkDotCvmfsCacheControlHeader(unsigned defaultMaxAge = 61,
+                                           int overrideMaxAge = -1);
 
   static int CallbackCurlSocket(CURL *easy, curl_socket_t s, int action,
                                 void *userp, void *socketp);
@@ -261,6 +263,7 @@ class S3FanoutManager : SingleCopy {
   std::string GetUriEncode(const std::string &val, bool encode_slash) const;
   std::string GetAwsV4SigningKey(const std::string &date) const;
   bool MkPayloadHash(const JobInfo &info, std::string *hex_hash) const;
+  FRIEND_TEST(T_S3Fanout, XAmzAclHeader);
   bool MkV2Authz(const JobInfo &info, std::vector<std::string> *headers) const;
   bool MkV4Authz(const JobInfo &info, std::vector<std::string> *headers) const;
   bool MkAzureAuthz(const JobInfo &info,
@@ -309,7 +312,7 @@ class S3FanoutManager : SingleCopy {
   mutable std::pair<std::string, std::string> last_signing_key_;
 
   pthread_t thread_upload_;
-  atomic_int32 multi_threaded_;
+  std::atomic<int32_t> multi_threaded_;
 
   struct pollfd *watch_fds_;
   uint32_t watch_fds_size_;
@@ -347,9 +350,12 @@ class S3FanoutManager : SingleCopy {
    */
   SslCertificateStore ssl_certificate_store_;
 
-  std::string dot_cvmfs_cache_control_header;           // Cache-Control: max-age=...
+  std::string dot_cvmfs_cache_control_header;  // Cache-Control: max-age=...
 };  // S3FanoutManager
 
+std::string MkV2CanonicalResource(const std::string &bucket,
+                                  const std::string &object_key,
+                                  bool dns_buckets, bool multi_delete);
 std::string ComposeDeleteMultiXml(const std::vector<std::string> &keys);
 unsigned ParseDeleteMultiResponse(const std::string &response,
                                   std::vector<std::string> *error_keys,

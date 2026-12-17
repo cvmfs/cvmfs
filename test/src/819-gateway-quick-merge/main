@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Quick merge of nested catalogs"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -8,7 +8,7 @@ cleanup() {
 }
 
 cvmfs_run_test() {
-  set_up_repository_gateway || return 1
+  set_up_repository_gateway test.repo.org || return 1
 
   sudo cp /etc/cvmfs/gateway/user.json /etc/cvmfs/gateway/user.json.orig || return 10
   jq '.receiver_path = "/usr/bin/cvmfs_receiver_debug"' \

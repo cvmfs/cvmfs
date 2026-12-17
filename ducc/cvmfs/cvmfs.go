@@ -7,6 +7,7 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	copy "github.com/otiai10/copy"
@@ -38,6 +39,12 @@ func PublishToCVMFSWithLogger(logger *log.Entry, CVMFSRepo string, path string, 
 		}
 	}()
 	opLogger.Trace("Start ingesting")
+
+	if MountlessPublishing() {
+		// The deferred cleanup above removes target on success (err == nil).
+		err = publishToCVMFSMountless(logger, CVMFSRepo, path, target)
+		return err
+	}
 
 	repoName, _ := GetRepoAndSubdir(CVMFSRepo)
 	path = PrefixRepoSubdirOnce(CVMFSRepo, path)
@@ -105,6 +112,8 @@ func CreateSymlinkIntoCVMFS(CVMFSRepo, newLinkName, toLinkPath string) (err erro
 
 func CreateSymlinkIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo, newLinkName, toLinkPath string) (err error) {
 	logger = l.Ensure(logger)
+	// repository-relative link path (kept for the mountless ingest path)
+	repoRelLink := newLinkName
 	// add the necessary prefix
 	newLinkName = filepath.Join("/", "cvmfs", CVMFSRepo, newLinkName)
 	toLinkPath = filepath.Join("/", "cvmfs", CVMFSRepo, toLinkPath)
@@ -116,11 +125,7 @@ func CreateSymlinkIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo, newLinkName,
 			"target to link": toLinkPath})
 	}
 
-	// check if the file we want to link actually exists
-	if _, err := os.Stat(toLinkPath); os.IsNotExist(err) {
-		return err
-	}
-
+	// Compute the relative link target (pure path arithmetic, no I/O).
 	relativePath, err := filepath.Rel(newLinkName, toLinkPath)
 	if err != nil {
 		llog(l.LogE(err)).Error("Error in find the relative path")
@@ -130,6 +135,16 @@ func CreateSymlinkIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo, newLinkName,
 	// The part we remove represents the same directory where is the target.
 	linkChunks := strings.Split(relativePath, string(os.PathSeparator))
 	link := filepath.Join(linkChunks[1:]...)
+
+	if MountlessPublishing() {
+		// No mount to stat the target against; create the link via ingest.
+		return createSymlinkMountless(logger, CVMFSRepo, repoRelLink, link)
+	}
+
+	// check if the file we want to link actually exists
+	if _, err := os.Stat(toLinkPath); os.IsNotExist(err) {
+		return err
+	}
 
 	err = WithinTransactionWithLogger(logger, CVMFSRepo, func() error {
 		linkDir := filepath.Dir(newLinkName)
@@ -197,6 +212,15 @@ func CreateVariantSymlinkIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo, newLi
 		})
 	}
 
+	if MountlessPublishing() {
+		if existing, err := RepoReadlink(fullLinkName); err == nil && existing == rawTarget {
+			llog(logger).Trace("Variant symlink already up to date, skipping")
+			return nil
+		}
+		// rawTarget is stored verbatim (it may contain $(...) expansions).
+		return createSymlinkMountless(logger, CVMFSRepo, newLinkName, rawTarget)
+	}
+
 	err = WithinTransactionWithLogger(logger, CVMFSRepo, func() error {
 		linkDir := filepath.Dir(fullLinkName)
 		if mkErr := os.MkdirAll(linkDir, constants.DirPermision); mkErr != nil {
@@ -254,28 +278,14 @@ func GetBacklinkFromLayer(CVMFSRepo, layerDigest string) (backlink Backlink, err
 			"backlinkPath": backlinkPath})
 	}
 
-	if _, err := os.Stat(backlinkPath); os.IsNotExist(err) {
+	if _, err := RepoStat(backlinkPath); os.IsNotExist(err) {
 		return Backlink{Origin: []string{}}, nil
 	}
 
-	backlinkFile, err := os.Open(backlinkPath)
-	if err != nil {
-		llog(l.LogE(err)).Error(
-			"Error in opening the file for writing the backlinks, skipping...")
-		return
-	}
-
-	byteBackLink, err := ioutil.ReadAll(backlinkFile)
+	byteBackLink, err := RepoReadFile(backlinkPath)
 	if err != nil {
 		llog(l.LogE(err)).Error(
 			"Error in reading the bytes from the origin file, skipping...")
-		return
-	}
-
-	err = backlinkFile.Close()
-	if err != nil {
-		llog(l.LogE(err)).Error(
-			"Error in closing the file after reading, moving on...")
 		return
 	}
 
@@ -311,6 +321,9 @@ func SaveLayersBacklinkWithLogger(logger *log.Entry, CVMFSRepo string, imgManife
 				"Error in obtaining the backlink from a layer digest, skipping...")
 			continue
 		}
+		if slices.Contains(backlink.Origin, imgDigest) {
+			continue
+		}
 		backlink.Origin = append(backlink.Origin, imgDigest)
 
 		backlinkBytesMarshal, err := json.Marshal(backlink)
@@ -322,6 +335,13 @@ func SaveLayersBacklinkWithLogger(logger *log.Entry, CVMFSRepo string, imgManife
 
 		backlinkPath := GetBacklinkPath(CVMFSRepo, layerDigest)
 		backlinks[backlinkPath] = backlinkBytesMarshal
+	}
+
+	if len(backlinks) == 0 {
+		return nil
+	}
+	if MountlessPublishing() {
+		return saveBacklinksMountless(logger, CVMFSRepo, backlinks)
 	}
 
 	llog(logger).Trace("Start transaction")
@@ -536,7 +556,14 @@ func CreateCatalogIntoDirWithLogger(logger *log.Entry, CVMFSRepo, dir string) (e
 	normalizedDir := PrefixRepoSubdirOnce(CVMFSRepo, dir)
 	catalogRelativePath := filepath.Join(normalizedDir, ".cvmfscatalog")
 	catalogPath := filepath.Join("/", "cvmfs", repoName, catalogRelativePath)
-	if _, err := os.Stat(catalogPath); os.IsNotExist(err) {
+	exists := false
+	if MountlessPublishing() {
+		e, err := LookupPublished(repoName, catalogRelativePath)
+		exists = err == nil && e.Exists
+	} else if _, err := os.Stat(catalogPath); err == nil {
+		exists = true
+	}
+	if !exists {
 		tmpFile, err := ioutil.TempFile("", "tempCatalog")
 		if err != nil {
 			return err
@@ -601,6 +628,11 @@ func OverlayWithLogger(logger *log.Entry, CVMFSRepo string, layerPaths []string,
 		return fmt.Errorf("no layer paths provided for overlay")
 	}
 
+	// cvmfs_server only knows the repository name: the subdirectory goes into
+	// the destination, as it already does for the layer paths
+	repoName, _ := GetRepoAndSubdir(CVMFSRepo)
+	destPath = PrefixRepoSubdirOnce(CVMFSRepo, destPath)
+
 	layers := strings.Join(layerPaths, ",")
 
 	llog := func(entry *log.Entry) *log.Entry {
@@ -613,6 +645,13 @@ func OverlayWithLogger(logger *log.Entry, CVMFSRepo string, layerPaths []string,
 	}
 
 	llog(logger).Trace("Starting overlay merge")
+
+	// The overlay leases destPath; a gateway refuses a lease below a
+	// directory that does not exist yet.
+	if err := EnsureDirectoryWithLogger(logger, CVMFSRepo, filepath.Dir(destPath)); err != nil {
+		llog(l.LogE(err)).Error("Error creating the parent of the flat image")
+		return err
+	}
 
 	getLock(CVMFSRepo)
 	defer unlock(CVMFSRepo)
@@ -628,7 +667,7 @@ func OverlayWithLogger(logger *log.Entry, CVMFSRepo string, layerPaths []string,
 		args = append(args, "-S")
 	}
 
-	args = append(args, CVMFSRepo)
+	args = append(args, repoName)
 
 	err := exec.ExecCommandWithLogger(llog(logger), args...).Start()
 	if err != nil {

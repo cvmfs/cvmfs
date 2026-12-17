@@ -172,7 +172,7 @@ func createMultiarchAliasSymlinksWithLogger(logger *log.Entry, repo string) {
 		// If the alias name is itself a real directory, native content exists
 		// for that arch — no symlink alias is needed or wanted.
 		aliasFullPath := filepath.Join("/", "cvmfs", repo, ".multiarch", alias)
-		if lstat, err := os.Lstat(aliasFullPath); err == nil && lstat.Mode()&os.ModeSymlink == 0 {
+		if lstat, err := cvmfs.RepoLstat(aliasFullPath); err == nil && lstat.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 
@@ -180,7 +180,7 @@ func createMultiarchAliasSymlinksWithLogger(logger *log.Entry, repo string) {
 		target := ""
 		for _, candidate := range candidates {
 			candidateFullPath := filepath.Join("/", "cvmfs", repo, ".multiarch", candidate)
-			if _, err := os.Stat(candidateFullPath); err == nil {
+			if _, err := cvmfs.RepoStat(candidateFullPath); err == nil {
 				target = candidate
 				break
 			}
@@ -246,16 +246,20 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 			}
 			continue
 		}
+		var archPaths []string
 		for _, manifestEntry := range filterManifestList(manifestList, multiArch) {
 			inputImage.Manifest = &(manifestEntry.Manifest)
 			nameWithArch := ""
 			if multiArch {
 				nameWithArch = GetNameWithArch(manifestEntry)
+				if nameWithArch != "" {
+					archPaths = append(archPaths, nameWithArch)
+				}
 			}
 			imageLogger := l.WithImage(imageNameWithPlatform(inputImage, manifestEntry))
 			publicSymlinkPath := inputImage.GetPublicSymlinkPathWithArch(nameWithArch)
 			completePubSymPath := filepath.Join("/", "cvmfs", wish.CvmfsRepo, publicSymlinkPath)
-			pubDirInfo, errPub := os.Stat(completePubSymPath)
+			pubDirInfo, errPub := cvmfs.RepoStat(completePubSymPath)
 
 			singularityPrivatePath, err := inputImage.GetSingularityPath2(manifestEntry.Manifest)
 			if err != nil {
@@ -265,7 +269,7 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 				continue
 			}
 			completeSingularityPriPath := filepath.Join("/", "cvmfs", wish.CvmfsRepo, singularityPrivatePath)
-			priDirInfo, errPri := os.Stat(completeSingularityPriPath)
+			priDirInfo, errPri := cvmfs.RepoStat(completeSingularityPriPath)
 
 			// Validate the flat image: if the private path exists, check that
 			// it contains a .singularity.d directory.  Also check that the
@@ -274,7 +278,7 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 			// and force a re-creation of the overlay.
 			if errPri == nil {
 				singDirPath := filepath.Join(completeSingularityPriPath, ".singularity.d")
-				if _, errSingDir := os.Stat(singDirPath); errSingDir != nil {
+				if _, errSingDir := cvmfs.RepoStat(singDirPath); errSingDir != nil {
 					imageLogger.WithFields(log.Fields{
 						"flat path":       completeSingularityPriPath,
 						"singularity dir": singDirPath,
@@ -294,7 +298,7 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 			// Check for a dangling public symlink (Lstat succeeds but Stat failed)
 			if errPub != nil && !os.IsNotExist(errPub) {
 				// Stat failed for a reason other than not-exist; could be a dangling symlink
-				if _, errLstat := os.Lstat(completePubSymPath); errLstat == nil {
+				if _, errLstat := cvmfs.RepoLstat(completePubSymPath); errLstat == nil {
 					imageLogger.WithField("symlink", completePubSymPath).
 						Warn("Public symlink is dangling, will re-create flat image")
 					// The flat image is already gone (errPri would be non-nil too),
@@ -311,7 +315,7 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 			// no error in stating both directories
 			// either the image is up to date or the image became stale
 			if errPub == nil && errPri == nil {
-				if os.SameFile(pubDirInfo, priDirInfo) {
+				if cvmfs.RepoSameFile(completePubSymPath, completeSingularityPriPath, pubDirInfo, priDirInfo) {
 					// the link is up to date
 					imageLogger.Trace("Singularity image is up to date")
 					continue
@@ -443,12 +447,19 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 
 		// After processing all architectures for this image, create (or update)
 		// the user-facing variant symlink at <registry>/<repo>:<tag>.  The
-		// symlink contains a $(CVMFS_ARCH:-<native>) expression so that the
+		// symlink contains a $(CVMFS_ARCH:-<default>) expression so that the
 		// CVMFS client resolves it to the correct architecture-specific flat
 		// image at runtime without any server-side changes.
+		// A plain image (not an index) has no .multiarch entry: its flat
+		// symlink is already at that path.  An index none of whose
+		// architectures got a flat image gets no symlink rather than a dangling one.
+		defaultArch := ""
 		if multiArch {
+			defaultArch = pickVariantDefaultArch(wish.CvmfsRepo, inputImage, archPaths)
+		}
+		if defaultArch != "" {
 			variantPath := inputImage.GetPublicSymlinkPath()
-			variantTarget := inputImage.GetVariantSymlinkTarget(runtime.GOARCH)
+			variantTarget := inputImage.GetVariantSymlinkTarget(defaultArch)
 			variantLogger := l.WithImage(inputImage.GetSimpleName())
 			variantLogger.WithFields(log.Fields{
 				"symlink path": variantPath,
@@ -466,6 +477,32 @@ func ConvertWishFlat(wish WishFriendly, multiArch bool) error {
 		createMultiarchAliasSymlinksWithLogger(nil, wish.CvmfsRepo)
 	}
 	return firstError
+}
+
+// pickVariantDefaultArch returns the .multiarch/ directory that the variant
+// symlink uses when CVMFS_ARCH is unset: the server's native arch if it has a
+// flat image, else the first arch that has one, else "".
+func pickVariantDefaultArch(repo string, img *Image, archPaths []string) string {
+	available := []string{}
+	for _, archPath := range archPaths {
+		pubPath := filepath.Join("/", "cvmfs", repo, img.GetPublicSymlinkPathWithArch(archPath))
+		if _, err := cvmfs.RepoStat(pubPath); err == nil {
+			available = append(available, strings.TrimPrefix(archPath, ".multiarch/"))
+		}
+	}
+	return chooseDefaultArch(available, runtime.GOARCH)
+}
+
+func chooseDefaultArch(available []string, nativeArch string) string {
+	for _, arch := range available {
+		if arch == nativeArch {
+			return arch
+		}
+	}
+	if len(available) > 0 {
+		return available[0]
+	}
+	return ""
 }
 
 // ConvertWishPodman publishes a podman additional image store entry for each
@@ -521,7 +558,7 @@ func ConvertWishDocker(wish WishFriendly) (err error) {
 		outputWithTag := outputImageForExpandedTag(inputImage, outputImage, tag)
 
 		manifestPath := filepath.Join("/", "cvmfs", wish.CvmfsRepo, ".metadata", expandedImgTag.GetSimpleName(), "manifest.json")
-		if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+		if _, err := cvmfs.RepoStat(manifestPath); os.IsNotExist(err) {
 			imageLogger.Trace("Layers not downloaded yet, not converting for docker")
 			continue
 		}
@@ -630,7 +667,7 @@ func convertInputOutput2(inputImage *Image, imageLabel, nameWithArch, repo strin
 		}
 		layerPath := cvmfs.LayerRootfsPath(repo, digest)
 		if !forceDownload {
-			if _, statErr := os.Stat(layerPath); statErr == nil {
+			if _, statErr := cvmfs.RepoStat(layerPath); statErr == nil {
 				layersAlreadyConverted = append(layersAlreadyConverted, shortDigest)
 				continue
 			}
@@ -642,10 +679,15 @@ func convertInputOutput2(inputImage *Image, imageLabel, nameWithArch, repo strin
 		"already converted": layersAlreadyConverted,
 	}).Info("Starting layer conversion")
 
-	if alreadyConverted == ConversionMatch {
-		if !convertAgain {
+	if alreadyConverted == ConversionMatch && !convertAgain {
+		if len(layersToConvert) == 0 {
 			return result, nil
 		}
+		// Metadata alone doesn't prove a complete conversion: without the
+		// layers, the flat overlay fails on every run.
+		logger.WithField("missing layers", layersToConvert).
+			Warning("Image metadata is up to date but layers are missing, re-ingesting them")
+		result = ConversionNotMatch
 	}
 
 	layersChanell := make(chan downloadedLayer, 10)
@@ -707,7 +749,9 @@ func convertInputOutput2(inputImage *Image, imageLabel, nameWithArch, repo strin
 	err = inputImage.GetLayersWithLogger(logger, manifest, layersChanell, manifestChanell, stopGettingLayers, tmpDir, maxConcurrentDownloads, repo, forceDownload)
 	if err != nil {
 		logger.WithField("error", err).Error("Error in getting layers")
-		return result, err
+		// let in-flight ingests finish before tmpDir is removed
+		<-noErrorInConversion
+		return ConversionUnknown, err
 	}
 
 	// Collect all layer digests from the manifest for backlink saving,
@@ -916,9 +960,9 @@ func AlreadyConverted(manifestPath, reference string) ConversionResult {
 
 func AlreadyConvertedWithLogger(logger *log.Entry, manifestPath, reference string) ConversionResult {
 	logger = l.Ensure(logger)
-	manifestStat, err := os.Stat(manifestPath)
-	if os.IsNotExist(err) {
-		logger.Trace("Manifest not existing")
+	manifestStat, err := cvmfs.RepoStat(manifestPath)
+	if err != nil {
+		logger.WithField("error", err).Trace("Manifest not existing")
 		return ConversionNotFound
 	}
 	if !manifestStat.Mode().IsRegular() {
@@ -926,14 +970,11 @@ func AlreadyConvertedWithLogger(logger *log.Entry, manifestPath, reference strin
 		return ConversionNotFound
 	}
 
-	manifestFile, err := os.Open(manifestPath)
+	bytes, err := cvmfs.RepoReadFile(manifestPath)
 	if err != nil {
-		logger.WithField("error", err).Trace("Error in opening the manifest")
+		logger.WithField("error", err).Trace("Error in reading the manifest")
 		return ConversionNotFound
 	}
-	defer manifestFile.Close()
-
-	bytes, _ := ioutil.ReadAll(manifestFile)
 
 	var manifest da.Manifest
 	err = json.Unmarshal(bytes, &manifest)

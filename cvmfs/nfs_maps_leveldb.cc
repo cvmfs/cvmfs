@@ -20,6 +20,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <memory>
 
 #include "leveldb/cache.h"
 #include "leveldb/db.h"
@@ -28,16 +29,45 @@
 #include "util/concurrency.h"
 #include "util/exception.h"
 #include "util/logging.h"
-#include "util/pointer.h"
 #include "util/posix.h"
 #include "util/smalloc.h"
 
 using namespace std;  // NOLINT
 
 
+namespace {
+
+/**
+ * A previous instance of the same repository may still be shutting down after
+ * umount returned and hold the LOCK file, so give it some time to release it.
+ * Workaround: umount should rather wait for the old cvmfs2 to exit.
+ */
+leveldb::Status OpenDbWithRetry(const leveldb::Options &options,
+                                const string &path, leveldb::DB **db) {
+  const unsigned kRetryIntervalMs = 100;
+  const unsigned kMaxRetries = 300;
+  leveldb::Status status;
+  for (unsigned i = 0; i <= kMaxRetries; ++i) {
+    status = leveldb::DB::Open(options, path, db);
+    if (status.ok() || !status.IsIOError()
+        || (status.ToString().find("/LOCK") == string::npos)) {
+      break;
+    }
+    if (i == 0) {
+      LogCvmfs(kLogNfsMaps, kLogDebug, "%s locked, waiting: %s", path.c_str(),
+               status.ToString().c_str());
+    }
+    SafeSleepMs(kRetryIntervalMs);
+  }
+  return status;
+}
+
+}  // anonymous namespace
+
+
 NfsMapsLeveldb::ForkAwareEnv::ForkAwareEnv(NfsMapsLeveldb *maps)
     : leveldb::EnvWrapper(leveldb::Env::Default()), maps_(maps) {
-  atomic_init32(&num_bg_threads_);
+  num_bg_threads_.store(0);
 }
 
 
@@ -63,7 +93,7 @@ void NfsMapsLeveldb::ForkAwareEnv::Schedule(void (*function)(void *),
   funcarg->function = function;
   funcarg->arg = arg;
   funcarg->env = this;
-  atomic_inc32(&num_bg_threads_);
+  num_bg_threads_.fetch_add(1);
   pthread_t bg_thread;
   int retval = pthread_create(&bg_thread, NULL, MainFakeThread, funcarg);
   assert(retval == 0);
@@ -73,7 +103,7 @@ void NfsMapsLeveldb::ForkAwareEnv::Schedule(void (*function)(void *),
 
 
 void NfsMapsLeveldb::ForkAwareEnv::WaitForBGThreads() {
-  while (atomic_read32(&num_bg_threads_) > 0)
+  while (num_bg_threads_.load() > 0)
     SafeSleepMs(100);
 }
 
@@ -89,7 +119,7 @@ void NfsMapsLeveldb::ForkAwareEnv::SleepForMicroseconds(int micros) {
 void *NfsMapsLeveldb::ForkAwareEnv::MainFakeThread(void *data) {
   FuncArg *funcarg = reinterpret_cast<FuncArg *>(data);
   funcarg->function(funcarg->arg);
-  atomic_dec32(&(funcarg->env->num_bg_threads_));
+  (funcarg->env->num_bg_threads_.fetch_sub(1));
   delete funcarg;
   return NULL;
 }
@@ -103,12 +133,12 @@ NfsMapsLeveldb *NfsMapsLeveldb::Create(const string &leveldb_dir,
                                        const bool rebuild,
                                        perf::Statistics *statistics) {
   assert(root_inode > 0);
-  UniquePtr<NfsMapsLeveldb> maps(new NfsMapsLeveldb());
+  std::unique_ptr<NfsMapsLeveldb> maps(new NfsMapsLeveldb());
   maps->n_db_added_ = statistics->Register("nfs.leveldb.n_added",
                                            "total number of issued inode");
 
   maps->root_inode_ = root_inode;
-  maps->fork_aware_env_ = new ForkAwareEnv(maps.weak_ref());
+  maps->fork_aware_env_ = new ForkAwareEnv(maps.get());
   leveldb::Status status;
   leveldb::Options leveldb_options;
   leveldb_options.create_if_missing = true;
@@ -131,8 +161,8 @@ NfsMapsLeveldb *NfsMapsLeveldb::Create(const string &leveldb_dir,
   leveldb_options.block_cache = maps->cache_inode2path_;
   maps->filter_inode2path_ = leveldb::NewBloomFilterPolicy(10);
   leveldb_options.filter_policy = maps->filter_inode2path_;
-  status = leveldb::DB::Open(leveldb_options, leveldb_dir + "/inode2path",
-                             &maps->db_inode2path_);
+  status = OpenDbWithRetry(leveldb_options, leveldb_dir + "/inode2path",
+                           &maps->db_inode2path_);
   if (!status.ok()) {
     LogCvmfs(kLogNfsMaps, kLogDebug, "failed to create inode2path db: %s",
              status.ToString().c_str());
@@ -148,8 +178,8 @@ NfsMapsLeveldb *NfsMapsLeveldb::Create(const string &leveldb_dir,
   leveldb_options.block_cache = maps->cache_path2inode_;
   maps->filter_path2inode_ = leveldb::NewBloomFilterPolicy(10);
   leveldb_options.filter_policy = maps->filter_path2inode_;
-  status = leveldb::DB::Open(leveldb_options, leveldb_dir + "/path2inode",
-                             &maps->db_path2inode_);
+  status = OpenDbWithRetry(leveldb_options, leveldb_dir + "/path2inode",
+                           &maps->db_path2inode_);
   if (!status.ok()) {
     LogCvmfs(kLogNfsMaps, kLogDebug, "failed to create path2inode db: %s",
              status.ToString().c_str());
@@ -169,7 +199,7 @@ NfsMapsLeveldb *NfsMapsLeveldb::Create(const string &leveldb_dir,
 
   maps->fork_aware_env_->WaitForBGThreads();
 
-  return maps.Release();
+  return maps.release();
 }
 
 void NfsMapsLeveldb::SetInodeResidue(unsigned residue_class,
@@ -228,8 +258,10 @@ uint64_t NfsMapsLeveldb::GetInode(const PathString &path) {
   // Issue new inode
   inode = seq_;
   seq_ += inode_residue_class_;
-  PutPath2Inode(md5_path, inode);
+  // Reverse mapping first: the lock-free FindInode() above may hand out the
+  // inode as soon as path2inode has it, and GetPath() must then succeed
   PutInode2Path(inode, path);
+  PutPath2Inode(md5_path, inode);
   perf::Inc(n_db_added_);
   return inode;
 }
@@ -302,7 +334,9 @@ NfsMapsLeveldb::NfsMapsLeveldb()
 
 
 NfsMapsLeveldb::~NfsMapsLeveldb() {
-  PutPath2Inode(shash::Md5(shash::AsciiPtr("?seq")), seq_);
+  // NULL if Create() failed to open the database
+  if (db_path2inode_ != NULL)
+    PutPath2Inode(shash::Md5(shash::AsciiPtr("?seq")), seq_);
 
   delete db_path2inode_;
   delete cache_path2inode_;

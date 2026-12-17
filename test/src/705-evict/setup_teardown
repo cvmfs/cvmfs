@@ -1,12 +1,8 @@
-#!/bin/bash
+#!/usr/bin/env bash
 create_evict_repo() {
   echo ""
   echo "*** CREATE a fresh repository named $CVMFS_TEST_REPO with user $CVMFS_TEST_USER"
   create_empty_repo $CVMFS_TEST_REPO $CVMFS_TEST_USER || return $?
-
-  local short_name="$1"
-  local long_name="$2"
-  local symlink_name="$3"  
 
   start_transaction $CVMFS_TEST_REPO || return $?
 

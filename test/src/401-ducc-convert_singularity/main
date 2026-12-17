@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="DUCC singularity image conversion"
 cvmfs_test_autofs_on_startup=true
 cvmfs_test_suites="ducc"
@@ -24,6 +24,12 @@ cvmfs_run_test() {
   cvmfs_ducc convert-single-image --skip-layers $DOCKER_TEST_IMAGE1 $CVMFS_TEST_REPO || return 2
 
   [ -d "/cvmfs/$CVMFS_TEST_REPO/registry.hub.docker.com/library/centos:centos7" ] || return 3
+
+  echo "*** checking that OCI labels are in .singularity.d/labels.json ***"
+  local labels_json="/cvmfs/$CVMFS_TEST_REPO/registry.hub.docker.com/library/centos:centos7/.singularity.d/labels.json"
+  cat "$labels_json" || return 10
+  grep -q '"org.label-schema.vendor": "CentOS"' "$labels_json" || return 11
+  grep -q '"org.label-schema.build-arch": "amd64"' "$labels_json" || return 12
   # we check that there is nothing in `.layers`
   [ ! "$( ls /cvmfs/$CVMFS_TEST_REPO/.layers/* 2> /dev/null )" ] || return 4
 

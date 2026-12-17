@@ -19,6 +19,10 @@
 
 class BackoffThrottle;
 
+namespace catalog {
+class InclusionSpec;
+}
+
 namespace perf {
 class Statistics;
 }
@@ -108,14 +112,32 @@ class Fetcher : SingleCopy {
           download::DownloadManager *download_mgr,
           BackoffThrottle *backoff_throttle,
           perf::StatisticsTemplate statistics);
-  ~Fetcher();
+  virtual ~Fetcher();
 
-  int Fetch(const CacheManager::LabeledObject &object,
-            const std::string &alt_url = "");
+  virtual int Fetch(const CacheManager::LabeledObject &object,
+                    const std::string &alt_url = "");
 
   void ReplaceCacheManager(CacheManager *new_cache_mgr) {
     cache_mgr_ = new_cache_mgr;
   }
+
+  /**
+   * Enable partial replica failover.  Objects under paths excluded by `spec`
+   * are fetched from `full_replica_mgr` directly.  Other objects are fetched
+   * through the regular host chain, but a 404 from `partial_host` goes to
+   * `full_replica_mgr` instead of failing the host chain over.  If the full
+   * replica fails too, the regular host chain is tried without that
+   * restriction.  Ownership of the manager and the spec is NOT transferred.
+   */
+  void SetFullReplicaDownloadManager(
+      download::DownloadManager *full_replica_mgr,
+      const std::string &partial_host,
+      const catalog::InclusionSpec *spec) {
+    full_replica_download_mgr_ = full_replica_mgr;
+    partial_replica_host_ = partial_host;
+    partial_inclusion_spec_ = spec;
+  }
+
   CacheManager *cache_mgr() { return cache_mgr_; }
   download::DownloadManager *download_mgr() { return download_mgr_; }
 
@@ -166,6 +188,9 @@ class Fetcher : SingleCopy {
   void SignalWaitingThreads(const int fd, const shash::Any &id,
                             ThreadLocalStorage *tls);
   int OpenSelect(const CacheManager::LabeledObject &object);
+  int RestartTxn(const CacheManager::LabeledObject &object, void *txn);
+  bool IsExcludedFromPartialReplica(
+      const CacheManager::LabeledObject &object) const;
 
   /**
    * Key to the thread's ThreadLocalStorage memory
@@ -184,6 +209,13 @@ class Fetcher : SingleCopy {
 
   CacheManager *cache_mgr_;
   download::DownloadManager *download_mgr_;
+  /**
+   * Optional full-replica download manager for partial replica failover mode.
+   * Not owned by this Fetcher.
+   */
+  download::DownloadManager *full_replica_download_mgr_;
+  std::string partial_replica_host_;
+  const catalog::InclusionSpec *partial_inclusion_spec_;
   BackoffThrottle *backoff_throttle_;
   perf::Counter *n_downloads;
   perf::Counter *n_invocations;
@@ -192,3 +224,4 @@ class Fetcher : SingleCopy {
 }  // namespace cvmfs
 
 #endif  // CVMFS_FETCH_H_
+

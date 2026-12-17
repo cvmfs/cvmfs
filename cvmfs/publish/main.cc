@@ -17,6 +17,7 @@
 #include "publish/cmd_info.h"
 #include "publish/cmd_lsof.h"
 #include "publish/cmd_mkfs.h"
+#include "publish/cmd_tag.h"
 #include "publish/cmd_transaction.h"
 #include "publish/cmd_zpipe.h"
 #include "publish/command.h"
@@ -79,6 +80,7 @@ int main(int argc, char **argv) {
   commands.TakeCommand(new publish::CmdZpipe());
   commands.TakeCommand(new publish::CmdHash());
   commands.TakeCommand(new publish::CmdLsof());
+  commands.TakeCommand(new publish::CmdTag());
 
   if (argc < 2) {
     Usage(argv[0], commands);
@@ -111,6 +113,9 @@ int main(int argc, char **argv) {
                e.msg().c_str());
     } else if (e.failure() == publish::EPublish::kFailPermission) {
       LogCvmfs(kLogCvmfs, kLogStderr, "Permission error: %s", e.msg().c_str());
+    } else if (e.failure() == publish::EPublish::kFailWhitelistExpired
+               || e.failure() == publish::EPublish::kFailWhitelistInvalid) {
+      LogCvmfs(kLogCvmfs, kLogStderr, "Whitelist error: %s", e.msg().c_str());
     } else {
       LogCvmfs(kLogCvmfs, kLogStderr, "(unexpected termination) %s", e.what());
     }

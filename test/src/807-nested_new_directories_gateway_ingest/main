@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Repository gateway lease on non-existing directory"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -22,12 +22,11 @@ compare_file_checksum() {
 }
 
 cvmfs_run_test() {
-    set_up_repository_gateway || return 1
+    set_up_repository_gateway test.repo.org || return 1
 
     echo "  Getting lease on subdirectory that does not exists yet should not work"
-    cvmfs_server transaction test.repo.org/foo/bar/
     # Expect ENOENT
-    if [ $? -ne 2 ]; then
+    if ! expect_exit_code 2 cvmfs_server transaction test.repo.org/foo/bar/ >/dev/null; then
         echo "  Error should not be possible to open a transaction on a directory that does not exists"
         return 10
     fi

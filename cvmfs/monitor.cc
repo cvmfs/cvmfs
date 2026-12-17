@@ -12,7 +12,11 @@
 #include "monitor.h"
 
 #include <errno.h>
+#if defined(__GLIBC__) || defined(__APPLE__)
 #include <execinfo.h>
+#define CVMFS_HAVE_EXECINFO
+#endif
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -66,13 +70,15 @@ int Watchdog::g_crash_signals[] = {SIGQUIT, SIGILL, SIGABRT, SIGFPE,
 
 Watchdog *Watchdog::Create(FnOnExit on_exit,
                            bool needs_read_environ,
-                           WatchdogState *saved_state) {
+                           WatchdogState *saved_state,
+                           const std::string &oom_score_adj,
+                           bool retain_root) {
   assert(instance_ == NULL);
-  instance_ = new Watchdog(on_exit);
+  instance_ = new Watchdog(on_exit, oom_score_adj);
   if (saved_state != NULL)
     instance_->RestoreState(saved_state);
   else
-    instance_->Fork(needs_read_environ);
+    instance_->Fork(needs_read_environ, retain_root);
   return instance_;
 }
 
@@ -85,10 +91,14 @@ string Watchdog::GenerateStackTrace(pid_t pid) {
   int retval;
   string result = "";
 
-  // Get capability to ptrace the dead main cvmfs2 process.
-  // This is often necessary because the main process can have its own 
-  // elevated capability which would otherwise block ptrace.
-  if (!ObtainSysPtraceCapability()) {
+  if (retain_root_) {
+    if (!SwitchCredentials(0, getgid(), true /* temporarily */, true)) {
+      result += "failed to re-gain root permissions... still give it a try\n";
+    }
+  } else if (!ObtainSysPtraceCapability()) {
+    // Get capability to ptrace the dead main cvmfs2 process.
+    // This is often necessary because the main process can have its own
+    // elevated capability which would otherwise block ptrace.
     result += "failed to gain ptrace capability... still give it a try\n";
   }
 
@@ -190,6 +200,8 @@ pid_t Watchdog::GetPid() {
 void Watchdog::LogEmergency(string msg) {
   char ctime_buffer[32];
 
+  ReopenMicroSyslog();
+
   if (!crash_dump_path_.empty()) {
     FILE *fp = fopen(crash_dump_path_.c_str(), "a");
     if (fp) {
@@ -207,6 +219,20 @@ void Watchdog::LogEmergency(string msg) {
     }
   }
   LogCvmfs(kLogMonitor, kLogSyslogErr, "%s", msg.c_str());
+}
+
+
+/**
+ * Called in the watchdog process before it logs.  If the file system holding
+ * the µSyslog became read-only meanwhile, logging to it is skipped; opening it
+ * would abort.
+ */
+void Watchdog::ReopenMicroSyslog() {
+  if (usyslog_path_.empty() || !GetLogMicroSyslog().empty())
+    return;
+  if (access(GetParentPath(usyslog_path_).c_str(), W_OK) != 0)
+    return;
+  SetLogMicroSyslog(usyslog_path_);
 }
 
 /**
@@ -296,6 +322,8 @@ string Watchdog::ReportStacktrace() {
 
 void Watchdog::ReportSignalAndContinue(int sig, siginfo_t *siginfo,
                                        void * /* context */) {
+  // No ReopenMicroSyslog() here: it is not async-signal-safe.  Unless the
+  // µSyslog is already open, this message only goes to syslog.
   LogCvmfs(kLogMonitor, kLogSyslogErr,
            "watchdog: received unexpected signal %d from PID %d / UID %d", sig,
            siginfo->si_pid, siginfo->si_uid);
@@ -340,6 +368,7 @@ void Watchdog::SendTrace(int sig, siginfo_t *siginfo, void *context) {
 #if defined(CVMFS_FUSE_MODULE)
       LogCvmfs(kLogCvmfs, kLogSyslogErr, "Signal %d, errno %d", sig,
                send_errno);
+#ifdef CVMFS_HAVE_EXECINFO
       void *addr[kMaxBacktrace];
       // Note: this doesn't work due to the signal stack on OS X (it works on
       // Linux).  Since anyway lldb is supposed to produce the backtrace, we
@@ -351,6 +380,7 @@ void Watchdog::SendTrace(int sig, siginfo_t *siginfo, void *context) {
       for (int i = 0; i < num_addr; ++i)
         backtrace += string(symbols[i]) + "\n";
       LogCvmfs(kLogCvmfs, kLogSyslogErr, "%s", backtrace.c_str());
+#endif
       LogCvmfs(kLogCvmfs, kLogSyslogErr, "address of g_cvmfs_exports: %p",
                &g_cvmfs_exports);
 #endif
@@ -390,10 +420,13 @@ Watchdog::SigactionMap Watchdog::SetSignalHandlers(
 /**
  * Fork the watchdog process and put it on hold until Spawn() is called.
  */
-void Watchdog::Fork(bool needs_read_environ) {
+void Watchdog::Fork(bool needs_read_environ, bool retain_root) {
+  retain_root_ = retain_root;
   Pipe<kPipeWatchdogPid> pipe_pid;
-  pipe_watchdog_ = new Pipe<kPipeWatchdog>();
-  pipe_listener_ = new Pipe<kPipeWatchdogSupervisor>();
+  pipe_watchdog_ = std::unique_ptr<Pipe<kPipeWatchdog> >(
+      new Pipe<kPipeWatchdog>());
+  pipe_listener_ = std::unique_ptr<Pipe<kPipeWatchdogSupervisor> >(
+      new Pipe<kPipeWatchdogSupervisor>());
 
   pid_t pid;
   int statloc;
@@ -408,7 +441,35 @@ void Watchdog::Fork(bool needs_read_environ) {
         case 0: {
           pipe_watchdog_->CloseWriteFd();
           Daemonize();
-          if ((geteuid() != 0) && SetuidCapabilityPermitted()) {
+#ifndef __APPLE__
+          if (!oom_score_adj_.empty()) {
+            // After seteuid() the process is non-dumpable and its /proc
+            // entries are owned by root, so temporarily regain root if possible
+            const uid_t euid = geteuid();
+            const gid_t egid = getegid();
+            const bool regain_root = (euid != 0) && (getuid() == 0);
+            if (regain_root)
+              SwitchCredentials(0, egid, true /* temporarily */);
+            const int fd_oom = open("/proc/self/oom_score_adj", O_WRONLY);
+            // Lowering the score requires CAP_SYS_RESOURCE, so failure is
+            // expected for unprivileged mounts
+            if ((fd_oom < 0)
+                || !SafeWrite(fd_oom, oom_score_adj_.data(),
+                              oom_score_adj_.length())) {
+              LogCvmfs(kLogMonitor, kLogDebug,
+                       "watchdog: failed to set oom_score_adj to %s",
+                       oom_score_adj_.c_str());
+            }
+            if (fd_oom >= 0)
+              close(fd_oom);
+            if (regain_root && !SwitchCredentials(euid, egid, true)) {
+              PANIC(kLogStderr | kLogSyslogErr,
+                    "Failed to drop watchdog credentials");
+            }
+          }
+#endif
+          if (!retain_root_ && (geteuid() != 0)
+              && SetuidCapabilityPermitted()) {
             const std::vector<cap_value_t> nocaps;
             if (on_exit_) {
               // Reduce to minimum capabilities, which unfortunately is
@@ -419,30 +480,35 @@ void Watchdog::Fork(bool needs_read_environ) {
               // ptrace (needed for collecting a stack trace) is not
               // allowed on a process with more capabilities.
               if (needs_read_environ) {
-                const std::vector<cap_value_t> reservecaps = {CAP_SYS_ADMIN, CAP_SYS_PTRACE};
+                const std::vector<cap_value_t> reservecaps = {CAP_SYS_ADMIN,
+                                                              CAP_SYS_PTRACE};
                 const std::vector<cap_value_t> inheritcaps = {CAP_SYS_PTRACE};
-                assert(ClearPermittedCapabilities(reservecaps, inheritcaps));
+                if (!ClearPermittedCapabilities(reservecaps, inheritcaps))
+                  PANIC(kLogStderr | kLogSyslogErr,
+                        "Failed to reduce watchdog process capabilities");
               } else {
                 const std::vector<cap_value_t> reservecaps = {CAP_SYS_ADMIN};
-                assert(ClearPermittedCapabilities(reservecaps, nocaps));
+                if (!ClearPermittedCapabilities(reservecaps, nocaps))
+                  PANIC(kLogStderr | kLogSyslogErr,
+                        "Failed to reduce watchdog process capabilities");
               }
             } else {
               // Only need to be able to do the stack trace, and the
               // main process needs no extra capabilities, so we can
               // drop all capabilities.
-              assert(ClearPermittedCapabilities(nocaps, nocaps));
+              if (!ClearPermittedCapabilities(nocaps, nocaps))
+                PANIC(kLogStderr | kLogSyslogErr,
+                      "Failed to clear watchdog process capabilities");
             }
           }
           // send the watchdog PID to the supervisee
           const pid_t watchdog_pid = getpid();
           pipe_pid.Write(watchdog_pid);
           pipe_pid.CloseWriteFd();
-          // Close all unused file descriptors
-          // close also usyslog, only get it back if necessary
-          // string usyslog_save = GetLogMicroSyslog();
+          // Close all unused file descriptors, including the µSyslog
           const string debuglog_save = GetLogDebugFile();
           SetLogDebugFile("");
-          const string usyslog_save = GetLogMicroSyslog();
+          usyslog_path_ = GetLogMicroSyslog();
           SetLogMicroSyslog("");
           // Gracefully close the syslog before closing all fds. The next call
           // to syslog will reopen it.
@@ -457,7 +523,6 @@ void Watchdog::Fork(bool needs_read_environ) {
           preserve_fds.insert(pipe_watchdog_->GetReadFd());
           preserve_fds.insert(pipe_listener_->GetWriteFd());
           CloseAllFildes(preserve_fds);
-          SetLogMicroSyslog(usyslog_save);  // no-op if usyslog not used
           SetLogDebugFile(debuglog_save);   // no-op if debug log not used
 
           if (WaitForSupervisee())
@@ -516,7 +581,9 @@ bool Watchdog::WaitForSupervisee() {
     case ControlFlow::kQuit:
       return false;
     case ControlFlow::kQuitWithExit:
-      if (on_exit_) on_exit_(false);
+      ReopenMicroSyslog();
+      if (on_exit_)
+        on_exit_(false);
       return false;
     case ControlFlow::kSupervise:
       break;
@@ -576,7 +643,8 @@ void Watchdog::Spawn(const std::string &crash_dump_path) {
   }
   old_signal_handlers_ = SetSignalHandlers(signal_handlers);
 
-  pipe_terminate_ = new Pipe<kPipeThreadTerminator>();
+  pipe_terminate_ = std::unique_ptr<Pipe<kPipeThreadTerminator> >(
+      new Pipe<kPipeThreadTerminator>());
   const int retval = pthread_create(&thread_listener_, NULL,
                                     MainWatchdogListener, this);
   assert(retval == 0);
@@ -605,7 +673,9 @@ void *Watchdog::MainWatchdogListener(void *data) {
   if ((getuid() != 0) && SetuidCapabilityPermitted()) {
     // Drop all capabilities, none are needed in the listener
     const std::vector<cap_value_t> nocaps;
-    assert(ClearPermittedCapabilities(nocaps, nocaps));
+    if (!ClearPermittedCapabilities(nocaps, nocaps))
+      PANIC(kLogStderr | kLogSyslogErr,
+            "Failed to clear watchdog listener capabilities");
   }
 
   struct pollfd watch_fds[2];
@@ -647,7 +717,11 @@ void *Watchdog::MainWatchdogListener(void *data) {
 void Watchdog::Supervise() {
   ControlFlow::Flags control_flow = ControlFlow::kUnknown;
 
-  if (!pipe_watchdog_->TryRead<ControlFlow::Flags>(&control_flow)) {
+  const bool read_ok =
+      pipe_watchdog_->TryRead<ControlFlow::Flags>(&control_flow);
+  if (!read_ok || control_flow != ControlFlow::kQuit)
+    ReopenMicroSyslog();
+  if (!read_ok) {
     LogEmergency("watchdog: unexpected termination ("
                  + StringifyInt(control_flow) + ")");
     if (on_exit_)
@@ -697,19 +771,22 @@ void Watchdog::RestoreState(WatchdogState *saved_state) {
   if (!saved_state->spawned) {
     return;
   }
-  pipe_watchdog_ = new Pipe<kPipeWatchdog>(-1, saved_state->watchdog_write_fd);
-  pipe_listener_ = new Pipe<kPipeWatchdogSupervisor>(saved_state->listener_read_fd, -1);
+  pipe_watchdog_ = std::unique_ptr<Pipe<kPipeWatchdog> >(
+      new Pipe<kPipeWatchdog>(-1, saved_state->watchdog_write_fd));
+  pipe_listener_ = std::unique_ptr<Pipe<kPipeWatchdogSupervisor> >(
+      new Pipe<kPipeWatchdogSupervisor>(saved_state->listener_read_fd, -1));
   spawned_ = true;
 }
 
 
-Watchdog::Watchdog(FnOnExit on_exit)
+Watchdog::Watchdog(FnOnExit on_exit, const std::string &oom_score_adj)
     : spawned_(false)
     , maintenance_mode_(false)
     , exe_path_(string(platform_getexepath()))
+    , oom_score_adj_(oom_score_adj)
     , watchdog_pid_(0)
-    , on_exit_(on_exit)
-{
+    , retain_root_(false)
+    , on_exit_(on_exit) {
   const int retval = platform_spinlock_init(&lock_handler_, 0);
   assert(retval == 0);
   memset(&sighandler_stack_, 0, sizeof(sighandler_stack_));
@@ -747,8 +824,8 @@ Watchdog::~Watchdog() {
     pipe_listener_->CloseReadFd();
   } else {
     // Release the references to the watchdog pipes without closing them
-    pipe_watchdog_.Release();
-    pipe_listener_.Release();
+    pipe_watchdog_.release();
+    pipe_listener_.release();
   }
 
   platform_spinlock_destroy(&lock_handler_);

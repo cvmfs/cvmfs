@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Test concurrent api calls on lease database to ensure proper locking"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -53,7 +53,7 @@ stresstest_lease() {
 
 
 cvmfs_run_test() {
-  set_up_repository_gateway || return 1
+  set_up_repository_gateway test.repo.org || return 1
 
   echo "*** Starting initial transaction"
   cvmfs_server transaction test.repo.org || return 10

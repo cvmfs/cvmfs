@@ -47,7 +47,8 @@ pid_t GetParentPid(const pid_t pid) {
 
   mib[3] = pid;
   len = sizeof(kp);
-  if (sysctl(mib, 4, &kp, &len, NULL, 0) == 0) {
+  // A nonexistent pid yields success with len == 0 and kp untouched
+  if (sysctl(mib, 4, &kp, &len, NULL, 0) == 0 && len > 0) {
     parent_pid = kp.kp_eproc.e_ppid;
   }
 #else
@@ -297,10 +298,12 @@ DirectoryEntry DirectoryEntryTestFactory::Symlink(const string &name,
 }
 
 
-DirectoryEntry DirectoryEntryTestFactory::ChunkedFile(shash::Any content_hash) {
+DirectoryEntry DirectoryEntryTestFactory::ChunkedFile(shash::Any content_hash,
+                                                      bool is_direct_io) {
   DirectoryEntry dirent;
   dirent.mode_ = 33188;
   dirent.is_chunked_file_ = true;
+  dirent.is_direct_io_ = is_direct_io;
   dirent.checksum_ = content_hash;
   return dirent;
 }
@@ -328,13 +331,13 @@ catalog::DirectoryEntry catalog::DirectoryEntryTestFactory::Make(
 //------------------------------------------------------------------------------
 
 
-atomic_int32 MockCatalog::instances;
+std::atomic<int32_t> MockCatalog::instances;
 
 const std::string MockCatalog::rhs = "f9d87ae2cc46be52b324335ff05fae4c1a7c4dd4";
 const shash::Any MockCatalog::root_hash = shash::Any(
     shash::kSha1, shash::HexPtr(MockCatalog::rhs), shash::kSuffixCatalog);
 
-void MockCatalog::ResetGlobalState() { atomic_init32(&MockCatalog::instances); }
+void MockCatalog::ResetGlobalState() { MockCatalog::instances.store(0); }
 
 MockCatalog *MockCatalog::AttachFreely(const std::string &root_path,
                                        const std::string &file,
@@ -485,6 +488,8 @@ MockCatalog *catalog::MockCatalogManager::CreateCatalog(
     MockCatalog *parent_catalog) {
   map<PathString, MockCatalog *>::iterator it = catalog_map_.find(mountpoint);
   if (it != catalog_map_.end()) {
+    // ownership passes to the AbstractCatalogManager
+    unmounted_catalogs_.erase(it->second);
     return it->second;
   }
   bool is_root = parent_catalog == NULL;
@@ -527,6 +532,7 @@ catalog::LoadReturn catalog::MockCatalogManager::LoadCatalogByHash(
         ctlg_context->mountpoint().ToString(), ctlg_context->hash(), 4096, 1, 0,
         true, NULL, NULL);
     catalog_map_[ctlg_context->mountpoint()] = catalog;
+    unmounted_catalogs_.insert(catalog);
   }
   return kLoadNew;
 }
@@ -539,8 +545,8 @@ MockObjectFetcher::Failures MockObjectFetcher::FetchManifest(
     manifest::Manifest **manifest) {
   const uint64_t catalog_size = 0;
   const std::string root_path = "";
-  *manifest = new manifest::Manifest(
-      MockCatalog::root_hash, catalog_size, root_path);
+  *manifest = new manifest::Manifest(MockCatalog::root_hash, catalog_size,
+                                     root_path);
   (*manifest)->set_history(MockHistory::root_hash);
   return MockObjectFetcher::kFailOk;
 }

@@ -6,7 +6,6 @@
 #include "namespace.h"
 
 #include <fcntl.h>
-#include <signal.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <cstdlib>
@@ -16,8 +15,6 @@
 #include <sys/mount.h>
 #endif
 #include <sys/wait.h>
-
-#include <cstring>
 
 #include "util/posix.h"
 #include "util/string.h"
@@ -43,6 +40,39 @@
 #endif
 
 
+#ifdef CVMFS_HAS_UNSHARE
+/**
+ * Some environments advertise unprivileged user namespaces as available (e.g.
+ * /proc/sys/kernel/unprivileged_userns_clone contains "1") but still deny the
+ * actual unshare() or uid_map setup.  Examples are the AppArmor restriction
+ * kernel.apparmor_restrict_unprivileged_userns on recent Ubuntu releases, an
+ * SELinux policy, or a nesting/quota limit inside a container.  Probe the real
+ * capability in a child process -- unshare() mutates the caller -- so that the
+ * kNsFeatureUserEnabled flag reflects what CreateUserNamespace() can actually
+ * do rather than what the sysctl claims.
+ */
+static bool ProbeUserNamespace() {
+  const pid_t pid = fork();
+  if (pid < 0)
+    return false;
+  if (pid == 0) {
+    // Child: exercise the same syscalls as CreateUserNamespace(), mapping our
+    // own ids onto themselves (the least privileged setup).  Probe two levels
+    // deep because some environments permit the first user namespace but deny
+    // nesting -- e.g. a max_user_namespaces limit or an outer user namespace --
+    // and T_Namespace.User nests two levels.
+    const bool ok = (CreateUserNamespace(geteuid(), getegid()) == kFailNsOk) &&
+                    (CreateUserNamespace(geteuid(), getegid()) == kFailNsOk);
+    _exit(ok ? 0 : 1);
+  }
+  int status;
+  if (waitpid(pid, &status, 0) < 0)
+    return false;
+  return WIFEXITED(status) && (WEXITSTATUS(status) == 0);
+}
+#endif
+
+
 int CheckNamespaceFeatures() {
 #ifdef __APPLE__
   return 0;
@@ -57,7 +87,15 @@ int CheckNamespaceFeatures() {
   char enabled = 0;
   SafeRead(fd, &enabled, 1);
   close(fd);
-  return (enabled != '1') ? result : (result | kNsFeatureUserEnabled);
+  if (enabled != '1')
+    return result;
+#ifdef CVMFS_HAS_UNSHARE
+  // The sysctl can report user namespaces as enabled even when the actual
+  // operations are denied; only advertise them as enabled if they really work.
+  if (ProbeUserNamespace())
+    result |= kNsFeatureUserEnabled;
+#endif
+  return result;
 #endif
 }
 
@@ -143,25 +181,15 @@ bool CreateMountNamespace() {
 }
 
 
-#ifdef CVMFS_HAS_UNSHARE
-namespace {
-
-static void Reaper(int /*sig*/, siginfo_t * /*siginfo*/, void * /*context*/) {
-  while (true) {
-    const pid_t retval = waitpid(-1, NULL, WNOHANG);
-    if (retval <= 0)
-      return;
-  }
-}
-
-}  // anonymous namespace
-#endif
-
-
 /**
  * The fd_parent file descriptor, if passed, is the read end of a pipe whose
  * write end is connected to the parent process.  This gives the namespace's
  * init process a means to know its pid in the context of the parent namespace.
+ *
+ * The calling process becomes the namespace's init and inherits all orphans.
+ * It must reap them itself, e.g. with WaitForChildAndReap() and ReapZombies().
+ * A SIGCHLD handler calling waitpid(-1) would race with waiting for specific
+ * children, in the init and in every child forked without exec.
  */
 bool CreatePidNamespace(int *fd_parent) {
 #ifdef CVMFS_HAS_UNSHARE
@@ -195,26 +223,20 @@ bool CreatePidNamespace(int *fd_parent) {
       SafeWrite(pipe_parent[1], &parent_pid, sizeof(parent_pid));
       SafeWrite(pipe_parent[1], &pid, sizeof(pid));
 
+      // This process only relays the exit status of the namespace's init
+      // process.  Skip the exit handlers: they belong to the application
+      // running in the new namespace, and LeakSanitizer's exit hook would
+      // fail here because it cannot fork once the namespace's init is gone.
       rvi = waitpid(pid, &status, 0);
       if (rvi >= 0) {
         if (WIFEXITED(status))
-          exit(WEXITSTATUS(status));
+          _exit(WEXITSTATUS(status));
       }
-      exit(127);
+      _exit(127);
   }
   close(pipe_parent[1]);
   if (fd_parent != NULL)
     *fd_parent = pipe_parent[0];
-
-  // Note: only signals for which signal handlers are established can be sent
-  // by other processes of this pid namespace to the init process
-  struct sigaction sa;
-  memset(&sa, 0, sizeof(sa));
-  sa.sa_sigaction = Reaper;
-  sa.sa_flags = SA_SIGINFO;
-  sigfillset(&sa.sa_mask);
-  rvi = sigaction(SIGCHLD, &sa, NULL);
-  assert(rvi == 0);
 
   rvi = mount("", "/proc", "proc", 0, NULL);
   return rvi == 0;

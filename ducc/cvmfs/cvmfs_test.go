@@ -2,6 +2,7 @@ package cvmfs
 
 import (
 	"bytes"
+	da "github.com/cvmfs/ducc/docker-api"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -248,5 +249,43 @@ func TestOverlay(t *testing.T) {
 	content := string(markerContent)
 	if !strings.Contains(content, "layers=layer1,layer2") {
 		t.Fatalf("Marker file missing expected layers, got: %s", content)
+	}
+}
+
+func TestOverlaySubdir(t *testing.T) {
+	mockrepo := filepath.Clean("/" + os.Getenv("CVMFS_TEST_REPO"))
+	subdirName := "overlay_subdir"
+	fullRepoPath := ".." + mockrepo + "///" + subdirName
+
+	// cvmfs_server must receive the bare repository name, and the destination
+	// must land inside the subdirectory
+	destPath := "overlay_test"
+	err := Overlay(fullRepoPath, []string{"layer1"}, destPath)
+	if err != nil {
+		t.Fatalf("Overlay failed: %s", err)
+	}
+
+	markerPath := filepath.Join(mockrepo, subdirName, destPath, ".overlay_marker")
+	if _, err := os.Stat(markerPath); err != nil {
+		t.Fatalf("Overlay did not create %s: %s", markerPath, err)
+	}
+}
+
+func TestSaveLayersBacklinkNoDuplicates(t *testing.T) {
+	repo := ".." + filepath.Clean("/"+os.Getenv("CVMFS_TEST_REPO"))
+	layer := strings.Repeat("d", 64)
+	var m da.Manifest
+	m.Config.Digest = "sha256:" + strings.Repeat("e", 64)
+	for i := 0; i < 2; i++ {
+		if err := SaveLayersBacklink(repo, m, []string{layer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := GetBacklinkFromLayer(repo, layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Origin) != 1 || b.Origin[0] != m.Config.Digest {
+		t.Errorf("origin %v, want one entry", b.Origin)
 	}
 }

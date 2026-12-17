@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Apply updated catalog from preloaded cache"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -9,7 +9,6 @@ cleanup() {
   echo "running cleanup()"
   if [ ! -z $CVMFS_TEST_654_MOUNTPOINT ]; then
     sudo fusermount -u $CVMFS_TEST_654_MOUNTPOINT
-    sudo umount        $CVMFS_TEST_654_MOUNTPOINT
   fi
 }
 

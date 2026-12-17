@@ -1,7 +1,6 @@
 package lib
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,8 +18,8 @@ import (
 	"time"
 
 	"github.com/aoliveti/curling"
-	"github.com/docker/docker/image"
 	"github.com/olekukonko/tablewriter"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	log "github.com/sirupsen/logrus"
 
 	cvmfs "github.com/cvmfs/ducc/cvmfs"
@@ -57,7 +56,7 @@ type Image struct {
 	IsThin           bool
 	TagWildcard      bool
 	Manifest         *da.Manifest
-	OCIImage         *image.Image
+	OCIImage         *ocispec.Image
 	ManifestList     *da.ManifestList
 	rawManifestBytes []byte // cached raw wire bytes of the resolved manifest
 }
@@ -302,9 +301,14 @@ func (img *Image) FetchManifestList2() (*da.ManifestList, error) {
 	if err != nil {
 		return nil, err
 	}
+	return img.manifestListFromBytes(bytes1)
+}
 
+// manifestListFromBytes parses an image index and fetches the manifest of
+// every usable entry.
+func (img *Image) manifestListFromBytes(bytes1 []byte) (*da.ManifestList, error) {
 	var manifestList da.ManifestList
-	err = json.Unmarshal(bytes1, &manifestList)
+	err := json.Unmarshal(bytes1, &manifestList)
 	if err != nil {
 		return nil, err
 	}
@@ -312,28 +316,9 @@ func (img *Image) FetchManifestList2() (*da.ManifestList, error) {
 		return nil, fmt.Errorf("got empty manifest list")
 	}
 
-	var validIndex []int
-	var manifestReference string
-	if len(manifestList.Manifests) == 1 {
-		manifestReference = manifestList.Manifests[0].Digest
-	} else {
-
-		for i, v := range manifestList.Manifests {
-			if v.Platform.Architecture == "amd64" {
-				manifestReference = v.Digest
-
-			}
-			// skip "unknown" architecture
-			if v.Platform.Architecture != "unknown" {
-				validIndex = append(validIndex, i)
-
-			}
-		}
-	}
-
-	manifestsFiltered := make([]da.ManifestListItem, 0)
-	for _, j := range validIndex {
-		manifestsFiltered = append(manifestsFiltered, manifestList.Manifests[j])
+	manifestsFiltered, manifestReference, err := selectIndexEntries(manifestList.Manifests)
+	if err != nil {
+		return nil, err
 	}
 	manifestList.Manifests = manifestsFiltered
 
@@ -368,6 +353,35 @@ func (img *Image) FetchManifestList2() (*da.ManifestList, error) {
 	}
 	img.Manifest = &manifest
 	return &manifestList, nil
+}
+
+// selectIndexEntries drops "unknown" platform entries (attestations) and
+// non-Linux entries from an image index and picks the default entry: amd64 if
+// present, else the first remaining one.  Windows entries must go because
+// .multiarch/ is keyed by architecture only, so windows/amd64 would collide
+// with linux/amd64.
+func selectIndexEntries(entries []da.ManifestListItem) ([]da.ManifestListItem, string, error) {
+	filtered := make([]da.ManifestListItem, 0, len(entries))
+	defaultRef := ""
+	for _, v := range entries {
+		if v.Platform.Architecture == "unknown" {
+			continue
+		}
+		if v.Platform.OS != "" && v.Platform.OS != "linux" {
+			continue
+		}
+		if v.Platform.Architecture == "amd64" && defaultRef == "" {
+			defaultRef = v.Digest
+		}
+		filtered = append(filtered, v)
+	}
+	if len(filtered) == 0 {
+		return nil, "", fmt.Errorf("image index has no usable platform entries")
+	}
+	if defaultRef == "" {
+		defaultRef = filtered[0].Digest
+	}
+	return filtered, defaultRef, nil
 }
 
 func (img *Image) fetchManifest() (*da.Manifest, error) {
@@ -441,27 +455,62 @@ func (img *Image) GetManifestList() (da.ManifestList, error) {
 		return *img.ManifestList, nil
 	}
 
-	var manifestList da.ManifestList
-	// First try to fetch a simple manifest
-	manifest, err := img.fetchManifest()
-
-	if err != nil || manifest.MediaType == "application/vnd.docker.distribution.manifest.list.v2+json" || manifest.MediaType == "application/vnd.oci.image.index.v1+json" {
-		// If the first fetch fails, try to fetch from a manifest list
-		manifestList2, err := img.FetchManifestList2()
+	// Accept index and single manifest types in one request.  Registries that
+	// negotiate content (e.g. registry.k8s.io) answer a single-manifest-only
+	// request for a multi-arch tag with the default platform's manifest,
+	// which would hide all other architectures.
+	bytes, err := img.getByteManifestOrList()
+	if err == nil && isManifestIndex(bytes) {
+		manifestList, err := img.manifestListFromBytes(bytes)
 		if err != nil {
-			return da.ManifestList{}, fmt.Errorf("could not retrieve manifestlist for %s", img.WholeName())
+			return da.ManifestList{}, fmt.Errorf("could not retrieve manifestlist for %s: %w", img.WholeName(), err)
+		}
+		return *manifestList, nil
+	}
+	var manifest da.Manifest
+	if err == nil {
+		err = json.Unmarshal(bytes, &manifest)
+	}
+	if err == nil && reflect.DeepEqual(da.Manifest{}, manifest) {
+		err = fmt.Errorf("got empty manifest")
+	}
+	if err != nil {
+		manifestList2, err2 := img.FetchManifestList2()
+		if err2 != nil {
+			return da.ManifestList{}, fmt.Errorf("could not retrieve manifestlist for %s: %w", img.WholeName(), err)
 		}
 		return *manifestList2, nil
-	} else if err == nil {
-		var placeholderitem da.ManifestListItem
-		placeholderitem.Manifest = *manifest
-		placeholderitem.Platform.Architecture = "" //for images without manifestlist, assume amd64 arch
-		manifestList.Manifests = append(manifestList.Manifests, placeholderitem)
-		manifestList.MediaType = "SingleManifest"
-
 	}
+	img.Manifest = &manifest
+	img.rawManifestBytes = bytes
 
+	var manifestList da.ManifestList
+	var placeholderitem da.ManifestListItem
+	placeholderitem.Manifest = manifest
+	placeholderitem.Platform.Architecture = "" //for images without manifestlist, assume amd64 arch
+	manifestList.Manifests = append(manifestList.Manifests, placeholderitem)
+	manifestList.MediaType = "SingleManifest"
 	return manifestList, nil
+}
+
+// isManifestIndex reports whether a manifest response is an image index or a
+// Docker manifest list.  OCI makes mediaType optional, so a body with a
+// "manifests" array and no mediaType also counts.
+func isManifestIndex(body []byte) bool {
+	var probe struct {
+		MediaType string            `json:"mediaType"`
+		Manifests []json.RawMessage `json:"manifests"`
+	}
+	if json.Unmarshal(body, &probe) != nil {
+		return false
+	}
+	switch probe.MediaType {
+	case "application/vnd.docker.distribution.manifest.list.v2+json", "application/vnd.oci.image.index.v1+json":
+		return true
+	case "":
+		return len(probe.Manifests) > 0
+	}
+	return false
 }
 
 func (img *Image) GetManifest() (da.Manifest, error) {
@@ -483,7 +532,7 @@ func (img *Image) GetManifest() (da.Manifest, error) {
 	return *manifest, nil
 }
 
-func (img *Image) GetOCIImage() (config image.Image, err error) {
+func (img *Image) GetOCIImage() (config ocispec.Image, err error) {
 	if img.OCIImage != nil {
 		return *img.OCIImage, nil
 	}
@@ -754,6 +803,11 @@ func (img *Image) getByteManifestList() ([]byte, error) {
 	return makeGetRequest(url, map[string]string{"Accept": "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json"})
 }
 
+func (img *Image) getByteManifestOrList() ([]byte, error) {
+	url := img.GetManifestUrl("")
+	return makeGetRequest(url, map[string]string{"Accept": "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"})
+}
+
 func (img *Image) getByteManifest(reference string) ([]byte, error) {
 
 	url := img.GetManifestUrl(reference)
@@ -890,7 +944,7 @@ func (d *downloadedLayer) IngestIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo
 	logger = l.Ensure(logger)
 	layerDigest := strings.Split(d.Name, ":")[1]
 	layerPath := cvmfs.LayerRootfsPath(CVMFSRepo, layerDigest)
-	if _, err := os.Stat(layerPath); err == nil {
+	if _, err := cvmfs.RepoStat(layerPath); err == nil {
 		// the layer already exists
 		return nil
 	}
@@ -901,9 +955,15 @@ func (d *downloadedLayer) IngestIntoCVMFSWithLogger(logger *log.Entry, CVMFSRepo
 		return err
 	}
 	ingestPath := cvmfs.TrimCVMFSRepoPrefix(layerPath)
+	if err := cvmfs.EnsureDirectoryWithLogger(logger, CVMFSRepo, filepath.Dir(ingestPath)); err != nil {
+		logger.WithFields(log.Fields{"layer": d.Name, "error": err}).
+			Error("Error creating the layer directory")
+		return err
+	}
 
 	err := cvmfs.IngestWithLogger(logger, CVMFSRepo, d.Path,
 		"--catalog", "-t", "-",
+		"--tolerate-missing-hardlinks",
 		"-b", ingestPath)
 	if err != nil {
 		logger.WithFields(log.Fields{"layer": d.Name, "error": err}).
@@ -973,6 +1033,10 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
+
+	var downloadErrMu sync.Mutex
+	var downloadErr error
+
 	// at this point we iterate each layer and we download it.
 	for _, layer := range manifest.Layers {
 		if layer.MediaType == "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip" {
@@ -994,7 +1058,7 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 			layerPath := cvmfs.LayerRootfsPath(CVMFSRepo, layerDigest)
 			layerLogger := logger.WithField("layer", layer.Digest)
 			if !forceDownload {
-				if _, err := os.Stat(layerPath); err == nil {
+				if _, err := cvmfs.RepoStat(layerPath); err == nil {
 					layerLogger.Trace("Skipping download of layer, already exists")
 					return
 				}
@@ -1007,6 +1071,11 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 			if err != nil {
 				layerLogger.WithField("error", err).Error("Error in downloading a layer")
 				toSend.Close()
+				downloadErrMu.Lock()
+				if downloadErr == nil {
+					downloadErr = fmt.Errorf("error downloading layer %s: %w", layer.Digest, err)
+				}
+				downloadErrMu.Unlock()
 				return
 			}
 			select {
@@ -1035,6 +1104,11 @@ func (img *Image) GetLayersWithLogger(logger *log.Entry, manifest da.Manifest, l
 
 	// we wait here to make sure that the channel is populated
 	wg.Wait()
+	// A layer that failed to download must fail the conversion, otherwise the
+	// image metadata is published for an image whose layers are missing.
+	if downloadErr != nil {
+		return downloadErr
+	}
 	select {
 	case err := <-errorChannel:
 		return err
@@ -1080,14 +1154,14 @@ func (img *Image) downloadLayerWithLogger(logger *log.Entry, layer da.Layer, tok
 		}
 
 		if 200 <= resp.StatusCode && resp.StatusCode < 300 {
-			gread, errG := gzip.NewReader(resp.Body)
-			if errG != nil {
-				err = errG
-				logger.WithField("error", err).Warning("Error in creating the zip to unzip the layer")
+			layerStream, errD := decompressLayer(resp.Body)
+			if errD != nil {
+				err = errD
+				logger.WithField("error", err).Warning("Error in creating the reader to decompress the layer")
 				resp.Body.Close()
 				continue
 			}
-			path := NewReadAndHash(gread)
+			path := NewReadAndHash(layerStream)
 			toSend = newDownloadedLayer(layer.Digest, path)
 			return toSend, nil
 		} else {

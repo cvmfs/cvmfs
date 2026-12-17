@@ -18,11 +18,13 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mntent.h>
+#include <paths.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -37,6 +39,15 @@
 #include <vector>
 
 #include "util/smalloc.h"
+
+#ifndef __GLIBC__
+// musl's strdupa passes alloca()'s void * to strcpy, which C++ rejects
+#include <alloca.h>
+#undef strdupa
+#define strdupa(s)                    \
+  strcpy(/* NOLINT(runtime/printf) */ \
+         static_cast<char *>(alloca(strlen((s)) + 1)), (s))
+#endif
 
 #ifdef CVMFS_NAMESPACE_GUARD
 namespace CVMFS_NAMESPACE_GUARD {
@@ -394,6 +405,22 @@ inline uint16_t platform_htole16(uint16_t host_16bits) {
 
 inline uint16_t platform_le16toh(uint16_t little_endian_16bits) {
   return le16toh(little_endian_16bits);
+}
+
+inline void platform_getrandom(void *buf, size_t length) {
+  // getrandom() can be interrupted by a signal while blocking on an
+  // uninitialized entropy pool and returns short for requests > 256 bytes
+  size_t nbytes = 0;
+  while (nbytes < length) {
+    const ssize_t retval =
+        getrandom(static_cast<unsigned char *>(buf) + nbytes, length - nbytes,
+                  0);
+    if (retval < 0) {
+      assert(errno == EINTR);
+      continue;
+    }
+    nbytes += retval;
+  }
 }
 
 #ifdef CVMFS_NAMESPACE_GUARD

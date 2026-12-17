@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -e
 
 usage() {
@@ -104,7 +104,7 @@ create_and_run_vm() {
     guest_script=$(mktemp "$SCRIPT_DIR/guest-script.XXXXXX.sh")
     chmod +x "$guest_script"
     cat > "$guest_script" <<GUEST_EOF
-#!/bin/bash
+#!/usr/bin/env bash
 # VM-specific mounts: / is read-only in virtme, so use tmpfs for /cvmfs
 sudo mount -t tmpfs -o size=512M cvmfs_root /cvmfs
 sudo mount /dev/vda /var/lib/cvmfs
@@ -116,6 +116,9 @@ echo '======================'
 # 10.0.2.2 is the host gateway in QEMU SLIRP mode;
 # DIRECT avoids needing squid on the host
 export CVMFS_TEST_PROXY=DIRECT
+# Route the cern.ch / egi.eu stratum 1s through the OpenHTC CDN to reduce
+# network flakiness instead of hitting a single stratum 1 directly
+export CVMFS_TEST_USE_CDN=yes
 # Skip autofs/systemd checks — the VM has no init system
 export CVMFS_TEST_DOCKER=yes
 

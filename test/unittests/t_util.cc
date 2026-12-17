@@ -14,6 +14,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -22,7 +23,6 @@
 #include "shortstring.h"
 #include "testutil.h"
 #include "util/algorithm.h"
-#include "util/atomic.h"
 #include "util/file_guard.h"
 #include "util/mmap_file.h"
 #include "util/pipe.h"
@@ -176,7 +176,7 @@ TEST_F(T_Util, GetArch) {
   int fd_stdout;
   int fd_stderr;
   ASSERT_TRUE(Shell(&fd_stdin, &fd_stdout, &fd_stderr));
-  ASSERT_TRUE(SafeWrite(fd_stdin, "uname -m\n", 18));
+  ASSERT_TRUE(SafeWrite(fd_stdin, "uname -m\n", 9));
   close(fd_stdin);
   char arch[257];
   ssize_t nbytes = SafeRead(fd_stdout, arch, 256);
@@ -626,12 +626,12 @@ TEST_F(T_Util, ReadHalfPipeTimeout) {
 
 TEST_F(T_Util, ClosePipe) {
   int fd[2];
-  UniquePtr<void> buffer_output(scalloc(20, sizeof(char)));
+  std::unique_ptr<void, decltype(&free)> buffer_output(
+      scalloc(20, sizeof(char)), free);
   MakePipe(fd);
   ClosePipe(fd);
   ASSERT_DEATH(WritePipe(fd[1], to_write.c_str(), to_write.length()), ".*");
-  ASSERT_DEATH(ReadPipe(fd[0], buffer_output.weak_ref(), to_write.length()),
-               ".*");
+  ASSERT_DEATH(ReadPipe(fd[0], buffer_output.get(), to_write.length()), ".*");
 }
 
 
@@ -1361,6 +1361,14 @@ TEST_F(T_Util, String2Int64) {
   EXPECT_EQ(static_cast<int64_t>(-234), String2Int64("-234.034"));
   EXPECT_EQ(static_cast<int64_t>(234), String2Int64("234.999"));
   EXPECT_EQ(static_cast<int64_t>(234), String2Int64("0234"));
+  EXPECT_EQ(static_cast<int64_t>(20), String2Int64("20G"));
+  EXPECT_EQ(static_cast<int64_t>(42), String2Int64("  42"));
+  EXPECT_EQ(static_cast<int64_t>(7), String2Int64("+7"));
+  // Failed conversions return 0, like String2Uint64
+  EXPECT_EQ(static_cast<int64_t>(0), String2Int64(""));
+  EXPECT_EQ(static_cast<int64_t>(0), String2Int64(" "));
+  EXPECT_EQ(static_cast<int64_t>(0), String2Int64("abc"));
+  EXPECT_EQ(static_cast<int64_t>(0), String2Int64("unlimited"));
 }
 
 TEST_F(T_Util, String2Uint64Parse) {
@@ -1646,6 +1654,26 @@ TEST_F(T_Util, ReplaceAll) {
                        "REPLACED"));
 }
 
+// Matches are replaced left to right without rescanning the inserted text
+TEST_F(T_Util, ReplaceAllNonOverlapping) {
+  EXPECT_EQ("aa", ReplaceAll("aaa", "aa", "a"));
+  EXPECT_EQ("aa", ReplaceAll("aaaa", "aa", "a"));
+  EXPECT_EQ("ab", ReplaceAll("aabb", "ab", ""));
+  EXPECT_EQ("ba", ReplaceAll("ababa", "aba", ""));
+  EXPECT_EQ("a...b...c", ReplaceAll("a.b.c", ".", "..."));
+  EXPECT_EQ("abc", ReplaceAll("abc", "", "X"));
+}
+
+// These used to loop forever, e.g. the escaping in CommandOverlay::ShellEscape
+TEST_F(T_Util, ReplaceAllReplacementContainsNeedle) {
+  EXPECT_EQ("echo \\$HOME", ReplaceAll("echo $HOME", "$", "\\$"));
+  EXPECT_EQ("a\\\"b", ReplaceAll("a\"b", "\"", "\\\""));
+  EXPECT_EQ("a\\\\b", ReplaceAll("a\\b", "\\", "\\\\"));
+  EXPECT_EQ("\\`date\\`", ReplaceAll("`date`", "`", "\\`"));
+  EXPECT_EQ("abbc", ReplaceAll("abc", "b", "bb"));
+  EXPECT_EQ("ab", ReplaceAll("ab", "ab", "ab"));
+}
+
 TEST_F(T_Util, ProcessExists) {
   EXPECT_TRUE(ProcessExists(getpid()));
   EXPECT_TRUE(ProcessExists(1));
@@ -1760,8 +1788,8 @@ TEST_F(T_Util, ExecuteBinary) {
   argv.push_back(message);
   pid_t gdb_pid = 0;
 
-  result = ExecuteBinary(
-      &fd_stdin, &fd_stdout, &fd_stderr, "/bin/echo", argv, false, &gdb_pid);
+  result = ExecuteBinary(&fd_stdin, &fd_stdout, &fd_stderr, "/bin/echo", argv,
+                         false, &gdb_pid);
   EXPECT_TRUE(result);
   ssize_t bytes_read = read(fd_stdout, buffer, message.length());
   EXPECT_EQ(static_cast<size_t>(bytes_read), message.length());
@@ -1795,8 +1823,8 @@ TEST_F(T_Util, ManagedExecCommandLine) {
   pid_t pid;
   int fd_stdout[2];
   int fd_stdin[2];
-  UniquePtr<unsigned char> buffer(
-      static_cast<unsigned char *>(scalloc(100, 1)));
+  std::unique_ptr<unsigned char, decltype(&free)> buffer(
+      static_cast<unsigned char *>(scalloc(100, 1)),free);
   MakePipe(fd_stdout);
   MakePipe(fd_stdin);
   string message = "CVMFS";
@@ -1815,9 +1843,9 @@ TEST_F(T_Util, ManagedExecCommandLine) {
                         true /* double_fork */, &pid);
   ASSERT_TRUE(success);
   close(fd_stdout[1]);
-  ssize_t bytes_read = read(fd_stdout[0], buffer.weak_ref(), message.length());
+  ssize_t bytes_read = read(fd_stdout[0], buffer.get(), message.length());
   EXPECT_EQ(static_cast<size_t>(bytes_read), message.length());
-  string result(reinterpret_cast<char *>(buffer.weak_ref()));
+  string result(reinterpret_cast<char *>(buffer.get()));
   ASSERT_EQ(message, result);
   close(fd_stdout[0]);
 }
@@ -1828,8 +1856,8 @@ TEST_F(T_Util, ManagedExecClearEnv) {
   pid_t pid;
   int fd_stdout[2];
   int fd_stdin[2];
-  UniquePtr<unsigned char> buffer(
-      static_cast<unsigned char *>(scalloc(100, 1)));
+  std::unique_ptr<unsigned char, decltype(&free)> buffer(
+      static_cast<unsigned char *>(scalloc(100, 1)),free);
   MakePipe(fd_stdout);
   MakePipe(fd_stdin);
   vector<string> command_line;
@@ -1846,7 +1874,7 @@ TEST_F(T_Util, ManagedExecClearEnv) {
                         true /* double_fork */, &pid);
   close(fd_stdout[1]);
   ASSERT_TRUE(success);
-  ssize_t bytes_read = read(fd_stdout[0], buffer.weak_ref(), 64);
+  ssize_t bytes_read = read(fd_stdout[0], buffer.get(), 64);
 
   // env will be cleared (normally it is way larger than 64 bytes)
   // debug mode: there will be a log message in similar to 25-byte long:
@@ -2179,10 +2207,10 @@ TEST(Log2Histogram, 2BinEmpty) {
 
   UTLog2Histogram unit_test;
 
-  std::vector<atomic_int32> bins = unit_test.GetBins(log2hist);
+  auto &bins = unit_test.GetBins(log2hist);
   int res[3] = {3, 0, 0};
   for (int i = 0; i < 3; i++) {
-    EXPECT_EQ(res[i], atomic_read32(&bins[i]));
+    EXPECT_EQ(res[i], bins[i]->load());
   }
 
   unsigned int q = log2hist.GetQuantile(0.5);
@@ -2200,10 +2228,10 @@ TEST(Log2Histogram, 2Bins) {
 
   UTLog2Histogram unit_test;
 
-  std::vector<atomic_int32> bins = unit_test.GetBins(log2hist);
+  auto &bins = unit_test.GetBins(log2hist);
   int res[3] = {1, 3, 2};
   for (int i = 0; i < 3; i++) {
-    EXPECT_EQ(res[i], atomic_read32(&bins[i]));
+    EXPECT_EQ(res[i], bins[i]->load());
   }
 }
 
@@ -2224,10 +2252,10 @@ TEST(Log2Histogram, 3Bins) {
 
   UTLog2Histogram unit_test;
 
-  std::vector<atomic_int32> bins = unit_test.GetBins(log2hist);
+  auto &bins = unit_test.GetBins(log2hist);
   int res[4] = {1, 5, 2, 4};
   for (int i = 0; i < 4; i++) {
-    EXPECT_EQ(res[i], atomic_read32(&bins[i]));
+    EXPECT_EQ(res[i], bins[i]->load());
   }
 }
 

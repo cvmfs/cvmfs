@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Repository gateway bootstrap without initial publisher mount"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -7,7 +7,7 @@ cvmfs_test_suites="quick"
 cvmfs_run_test() {
     local repo="test.repo.org"
 
-    set_up_repository_gateway -P || return 1
+    set_up_repository_gateway test.repo.org -P || return 1
     load_repo_config $repo || return 2
 
     echo "*** check bootstrap leaves the repository unmounted"

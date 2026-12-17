@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 cvmfs_test_name="Preload cache"
 cvmfs_test_autofs_on_startup=false
 cvmfs_test_suites="quick"
@@ -33,7 +33,6 @@ cleanup() {
   echo "running cleanup()"
   if [ ! -z $CVMFS_TEST_541_MOUNTPOINT ]; then
     sudo fusermount -u $CVMFS_TEST_541_MOUNTPOINT
-    sudo umount        $CVMFS_TEST_541_MOUNTPOINT
   fi
 }
 

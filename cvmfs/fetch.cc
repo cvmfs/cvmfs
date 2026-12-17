@@ -11,6 +11,7 @@
 #include "cache.h"
 #include "clientctx.h"
 #include "network/download.h"
+#include "path_filters/inclusion_spec.h"
 #include "quota.h"
 #include "statistics.h"
 #include "util/logging.h"
@@ -172,7 +173,57 @@ int Fetcher::Fetch(const CacheManager::LabeledObject &object,
                                   == zlib::kZlibDefault);
   tls->download_job.SetRangeOffset(object.label.range_offset);
   tls->download_job.SetRangeSize(static_cast<int64_t>(object.label.size));
-  download_mgr_->Fetch(&tls->download_job);
+  download::JobInfo *job = &tls->download_job;
+  job->SetNoFailover404Host(NULL);
+  bool retry_host_chain = false;
+  if (IsExcludedFromPartialReplica(object)) {
+    LogCvmfs(kLogCache, kLogDebug,
+             "partial replica: %s is excluded, fetching from full replica",
+             object.label.path.c_str());
+    full_replica_download_mgr_->Fetch(job);
+    retry_host_chain = (job->error_code() != download::kFailOk);
+  } else {
+    if (full_replica_download_mgr_ != NULL)
+      job->SetNoFailover404Host(&partial_replica_host_);
+    download_mgr_->Fetch(job);
+    job->SetNoFailover404Host(NULL);
+
+    // A 404 means the object is not (yet) on the partial Stratum-1, or, if the
+    // host chain already moved on, that the remaining hosts lag behind.  Other
+    // HTTP errors (403, 5xx, ...) are server problems and are not masked.
+    const bool suppressed = job->failover_404_suppressed();
+    if ((full_replica_download_mgr_ != NULL)
+        && (suppressed
+            || ((job->error_code() == download::kFailHostHttp)
+                && (job->http_code() == 404)))) {
+      LogCvmfs(kLogCache, kLogDebug | kLogSyslog,
+               "partial replica: %s not available on primary, "
+               "retrying from full replica",
+               object.label.path.c_str());
+      retval = RestartTxn(object, txn);
+      if (retval < 0) {
+        SignalWaitingThreads(retval, object.id, tls);
+        return retval;
+      }
+      full_replica_download_mgr_->Fetch(job);
+      // Only a suppressed 404 left the rest of the host chain untried
+      retry_host_chain = suppressed && (job->error_code() != download::kFailOk);
+    }
+  }
+
+  if (retry_host_chain) {
+    LogCvmfs(kLogCache, kLogDebug | kLogSyslogWarn,
+             "partial replica: full replica failed for %s (%s), "
+             "retrying from host chain",
+             object.label.path.c_str(),
+             download::Code2Ascii(job->error_code()));
+    retval = RestartTxn(object, txn);
+    if (retval < 0) {
+      SignalWaitingThreads(retval, object.id, tls);
+      return retval;
+    }
+    download_mgr_->Fetch(job);
+  }
 
   if (tls->download_job.error_code() == download::kFailOk) {
     LogCvmfs(kLogCache, kLogDebug, "finished downloading of %s", url.c_str());
@@ -194,7 +245,7 @@ int Fetcher::Fetch(const CacheManager::LabeledObject &object,
     return fd_return;
   }
 
-  // Download failed
+  // Download failed (primary, and full replica if configured)
   LogCvmfs(kLogCache, kLogDebug | kLogSyslogErr,
            "failed to fetch %s (hash: %s, error %d [%s])",
            object.label.path.c_str(), object.id.ToString().c_str(),
@@ -207,6 +258,42 @@ int Fetcher::Fetch(const CacheManager::LabeledObject &object,
 }
 
 
+/**
+ * Aborts and restarts the cache transaction so that a download can be retried
+ * from another server.  The txn buffer is reused in place, so a TransactionSink
+ * pointing to it stays valid.
+ */
+int Fetcher::RestartTxn(const CacheManager::LabeledObject &object, void *txn) {
+  cache_mgr_->AbortTxn(txn);
+  const int retval = cache_mgr_->StartTxn(object.id, object.label.size, txn);
+  if (retval < 0)
+    return retval;
+  cache_mgr_->CtrlTxn(object.label, 0, txn);
+  return 0;
+}
+
+
+/**
+ * True for file contents under a path that the partial Stratum-1 does not
+ * replicate.  Catalogs and other metadata objects are always replicated.
+ */
+bool Fetcher::IsExcludedFromPartialReplica(
+    const CacheManager::LabeledObject &object) const {
+  if ((full_replica_download_mgr_ == NULL) || (partial_inclusion_spec_ == NULL))
+    return false;
+  const int kMetadataFlags = CacheManager::kLabelCatalog
+                             | CacheManager::kLabelCertificate
+                             | CacheManager::kLabelMetainfo
+                             | CacheManager::kLabelHistory
+                             | CacheManager::kLabelExternal;
+  if (object.label.flags & kMetadataFlags)
+    return false;
+  if (object.label.path.empty() || (object.label.path[0] != '/'))
+    return false;
+  return partial_inclusion_spec_->IsExcluded(object.label.path);
+}
+
+
 Fetcher::Fetcher(CacheManager *cache_mgr,
                  download::DownloadManager *download_mgr,
                  BackoffThrottle *backoff_throttle,
@@ -215,6 +302,8 @@ Fetcher::Fetcher(CacheManager *cache_mgr,
     , lock_tls_blocks_(NULL)
     , cache_mgr_(cache_mgr)
     , download_mgr_(download_mgr)
+    , full_replica_download_mgr_(NULL)
+    , partial_inclusion_spec_(NULL)
     , backoff_throttle_(backoff_throttle) {
   int retval;
   retval = pthread_key_create(&thread_local_storage_, TLSDestructor);

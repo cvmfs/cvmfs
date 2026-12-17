@@ -21,22 +21,30 @@ CVMFS_NIGHTLY_BUILD_NUMBER="${3-0}"
 
 CVMFS_CONFIG_PACKAGE="cvmfs-config-default_2.2-1_all.deb"
 
-# retrieve the upstream version string from CVMFS
-cvmfs_version="$(get_cvmfs_version_from_cmake $CVMFS_SOURCE_LOCATION)"
-cvmfs_prerelease="$(get_cvmfs_prerelease_from_cmake $CVMFS_SOURCE_LOCATION)"
-echo "detected upstream version: ${cvmfs_version}${cvmfs_prerelease}"
+# Preserve the legacy nightly-number interface.
+set_cvmfs_version_sequence_from_nightly "$CVMFS_NIGHTLY_BUILD_NUMBER"
 
-# generate the release tag for either a nightly build or a release
-if [ $CVMFS_NIGHTLY_BUILD_NUMBER -gt 0 ]; then
-  git_hash="$(get_cvmfs_git_revision $CVMFS_SOURCE_LOCATION)"
-  cvmfs_version="${cvmfs_version}~0.${CVMFS_NIGHTLY_BUILD_NUMBER}git${git_hash}"
-  echo "creating nightly build '$cvmfs_version'"
+upstream_version="$(get_cvmfs_version "$CVMFS_SOURCE_LOCATION")"
+echo "detected upstream version: ${upstream_version}"
+
+orig_mtime="${SOURCE_DATE_EPOCH:-$(stat -c %Y "${CVMFS_SOURCE_LOCATION}/VERSION")}"
+
+# A released changelog entry for this version (ci/deb_changelog_release.sh)
+# provides the revision and date; development builds get revision 1.
+changelog="${CVMFS_SOURCE_LOCATION}/packaging/debian/cvmfs/changelog"
+top_version=$(dpkg-parsechangelog -l "$changelog" -S Version)
+if [ "${top_version%-*}" = "$upstream_version" ] && \
+   [ "$(dpkg-parsechangelog -l "$changelog" -S Distribution)" != UNRELEASED ]; then
+  deb_version="$top_version"
+  changelog_epoch=$(dpkg-parsechangelog -l "$changelog" -S Timestamp)
 else
-  cvmfs_version="${cvmfs_version}"
+  deb_version="${upstream_version}-1"
+  changelog_epoch="$orig_mtime"
 fi
-cvmfs_version="${cvmfs_version}+$(lsb_release -si | tr [:upper:] [:lower:])"
+# '+' keeps our builds sorting above a distribution's own build of the same
+# Debian version.
+cvmfs_version="${deb_version}+$(lsb_release -si | tr '[:upper:]' '[:lower:]')"
 cvmfs_version="${cvmfs_version}$(lsb_release -sr)"
-cvmfs_version="${cvmfs_version}${cvmfs_prerelease}"
 
 echo "creating release: $cvmfs_version"
 
@@ -48,6 +56,7 @@ copied_source="${CVMFS_RESULT_LOCATION}/wd_src"
 mkdir -p $copied_source
 cp -R --dereference ${CVMFS_SOURCE_LOCATION}/CITATION.cff       \
                     ${CVMFS_SOURCE_LOCATION}/CMakeLists.txt     \
+                    ${CVMFS_SOURCE_LOCATION}/VERSION            \
                     ${CVMFS_SOURCE_LOCATION}/COPYING            \
                     ${CVMFS_SOURCE_LOCATION}/ChangeLog          \
                     ${CVMFS_SOURCE_LOCATION}/INSTALL            \
@@ -63,7 +72,19 @@ cp -R --dereference ${CVMFS_SOURCE_LOCATION}/CITATION.cff       \
                     ${CVMFS_SOURCE_LOCATION}/test               \
                     ${CVMFS_SOURCE_LOCATION}/ducc               \
                     $copied_source
+printf '%s\n' "$upstream_version" > "$copied_source/CVMFS_VERSION"
 
+# 3.0 (quilt) needs the pristine tree as orig tarball next to the source dir;
+# dpkg-source aborts if the tree differs from it, so create it before debian/.
+# Normalised metadata keeps it byte-identical across platforms. -T1 because
+# -T0 can fall back to single-threaded mode on one CPU, which encodes differently.
+orig_tarball="${CVMFS_RESULT_LOCATION}/cvmfs_${upstream_version}.orig.tar.xz"
+echo "creating upstream tarball $(basename "$orig_tarball")..."
+tar -C "$CVMFS_RESULT_LOCATION" \
+  --sort=name --format=gnu --mtime="@${orig_mtime}" \
+  --owner=0 --group=0 --numeric-owner --mode=go-w \
+  --transform "s,^wd_src,cvmfs-${upstream_version}," \
+  -I 'xz -T1' -cf "$orig_tarball" wd_src
 
 # produce the debian package
 echo "copy packaging meta information and get in place..."
@@ -72,18 +93,17 @@ cd $copied_source
 
 . /etc/os-release
 VERSION_NUMBER=$(echo ${VERSION_ID} | tr -d '.')
-# libfuse2 packaging is disabled: libfuse-dev is not available in the build
-# environment and libfuse3 is used on all supported platforms.
-BUILD_LIBFUSE2=no
-if [ "${BUILD_LIBFUSE2}" = "yes" ]; then
-  sed -i -e "s/^#BUILD_LIBFUSE2//g" debian/control
-  sed -i -e "s/^#BUILD_LIBFUSE2/BUILD_LIBFUSE2/g" debian/rules
-fi
-
-
 cpu_cores=$(get_number_of_cpu_cores)
 echo "do the build (with $cpu_cores cores)..."
-dch -v $cvmfs_version -M "bumped upstream version number"
+# Not dch: it stamps the build time, which breaks reproducible builds.
+{
+  printf 'cvmfs (%s) %s; urgency=medium\n\n' "$cvmfs_version" "$(lsb_release -sc)"
+  printf '  * Build %s for %s\n\n' "$upstream_version" "$(lsb_release -sd)"
+  printf ' -- %s  %s\n\n' "$(dpkg-parsechangelog -S Maintainer)" \
+    "$(LC_ALL=C date -u -R -d "@${changelog_epoch}")"
+  cat debian/changelog
+} > debian/changelog.new
+mv debian/changelog.new debian/changelog
 # -us -uc == skip signing
 DEBUILD_ARGS=""
 if [ x"$CVMFS_LINT_PKG" = x ]; then
