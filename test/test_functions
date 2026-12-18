@@ -816,12 +816,7 @@ create_repo() {
     sudo rm -f "${CVMFS_TEST_S3_STORAGE}/$repo/.cvmfspublished"
   fi
 
-
-  # Note: We need to do a non-graceful (brutal?) restart of Apache on Fedora 26+ to avoid
-  #       a timeout issue
-  if [ x"$(which apachectl)" != x"" ]; then
-    sudo apachectl restart
-  fi
+  apache_switch on
 
   echo -n "Creating new repository $repo (with extra options "$@") ..."
   local s3_config=""
