@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+cvmfs_test_name="Partial Replication: revisiting after a spec change processes each catalog once"
+cvmfs_test_autofs_on_startup=false
+
+# A changed inclusion spec makes 'cvmfs_server snapshot' revisit existing
+# catalogs (swissknife pull -z).  Tags share most of their catalogs.  Asserts
+# that the revisit processes every catalog at most once, skips catalogs seen
+# earlier in the run, replicates the re-included objects, and that the spec is
+# stored so that the next snapshot does not revisit again.
+
+desaster_cleanup() {
+  local replica_name=$1
+  sudo cvmfs_server rmfs -f $replica_name > /dev/null 2>&1
+}
+
+cvmfs_run_test() {
+  logfile=$1
+  local repo_dir=/cvmfs/$CVMFS_TEST_REPO
+  local scratch_dir=$(pwd)
+  local replica_name="$(get_stratum1_name $CVMFS_TEST_REPO)"
+  local num_tags=5
+
+  echo "*** Create a fresh repository named $CVMFS_TEST_REPO with user $CVMFS_TEST_USER"
+  create_empty_repo $CVMFS_TEST_REPO $CVMFS_TEST_USER || return $?
+
+  echo "*** Publish a nested catalog structure as tag_0"
+  start_transaction $CVMFS_TEST_REPO || return $?
+  mkdir -p ${repo_dir}/dir1/sub1 ${repo_dir}/dir1/sub2 ${repo_dir}/dir2/sub1
+  touch ${repo_dir}/dir1/sub1/.cvmfscatalog \
+        ${repo_dir}/dir1/sub2/.cvmfscatalog \
+        ${repo_dir}/dir2/sub1/.cvmfscatalog
+  echo "sub1 content"     > ${repo_dir}/dir1/sub1/file_a.txt
+  echo "sub2 content"     > ${repo_dir}/dir1/sub2/file_b.txt
+  echo "dir2 content"     > ${repo_dir}/dir2/sub1/file_c.txt
+  echo "root file"        > ${repo_dir}/root_file.txt
+  publish_repo $CVMFS_TEST_REPO -a tag_0 || return $?
+
+  echo "*** Publish $((num_tags - 1)) more tagged revisions, changing only /dir2/sub1"
+  local i
+  for i in $(seq 1 $((num_tags - 1))); do
+    start_transaction $CVMFS_TEST_REPO || return $?
+    echo "revision $i" > ${repo_dir}/dir2/sub1/file_rev.txt
+    publish_repo $CVMFS_TEST_REPO -a tag_$i || return $?
+  done
+
+  check_repository $CVMFS_TEST_REPO -i || return $?
+
+  # Only referenced by the excluded /dir1/sub2 catalog
+  local excluded_hash="$(get_xattr hash ${repo_dir}/dir1/sub2/file_b.txt)"
+
+  echo "*** Create partial Stratum-1 (include /dir1/sub1 and /dir2)"
+  load_repo_config $CVMFS_TEST_REPO
+  create_stratum1 $replica_name                          \
+                  $CVMFS_TEST_USER                       \
+                  $CVMFS_STRATUM0                        \
+                  /etc/cvmfs/keys/${CVMFS_TEST_REPO}.pub \
+    || { desaster_cleanup $replica_name; return 1; }
+
+  local spec_file="${scratch_dir}/partial_revisit_test.spec"
+  cat > $spec_file << EOF
+version 1
+/dir1/sub1
+/dir2
+EOF
+  load_repo_config $replica_name
+  local replica_conf="/etc/cvmfs/repositories.d/${replica_name}/server.conf"
+  sudo sh -c "echo 'CVMFS_PARTIAL_REPLICATION=true'           >> $replica_conf"
+  sudo sh -c "echo 'CVMFS_PARTIAL_REPLICATION_SPEC=$spec_file' >> $replica_conf"
+  load_repo_config $CVMFS_TEST_REPO
+
+  echo "*** Initial partial snapshot"
+  sudo cvmfs_server snapshot $replica_name || { desaster_cleanup $replica_name; return 2; }
+  sudo cvmfs_server check -c $replica_name || { desaster_cleanup $replica_name; return 3; }
+  peek_backend $replica_name $excluded_hash \
+    && { desaster_cleanup $replica_name; return 4; }
+
+  echo "*** Re-include /dir1/sub2 without changing the upstream revision"
+  echo "/dir1/sub2" >> $spec_file
+  local snapshot_log="${scratch_dir}/snapshot_revisit.log"
+  sudo cvmfs_server snapshot $replica_name > $snapshot_log 2>&1
+  local snapshot_retval=$?
+  cat $snapshot_log
+  [ $snapshot_retval -eq 0 ] || { desaster_cleanup $replica_name; return 5; }
+
+  grep -q "Inclusion spec changed, revisiting existing catalogs" $snapshot_log \
+    || { desaster_cleanup $replica_name; return 6; }
+  grep -q "Catalog already processed in this run" $snapshot_log \
+    || { desaster_cleanup $replica_name; return 7; }
+
+  echo "*** Each catalog must be processed at most once"
+  local processed_hashes="${scratch_dir}/processed_hashes"
+  sed -n 's/.*Processing chunks \[[0-9]* registered chunks\] of catalog \([0-9a-f]*\):.*/\1/p' \
+    $snapshot_log > $processed_hashes
+  local num_processed=$(wc -l < $processed_hashes)
+  local duplicates="$(sort $processed_hashes | uniq -d)"
+  echo "  processed $num_processed catalogs"
+  [ $num_processed -gt 0 ] || { desaster_cleanup $replica_name; return 8; }
+  if [ -n "$duplicates" ]; then
+    echo "  processed more than once: $duplicates"
+    desaster_cleanup $replica_name
+    return 8
+  fi
+
+  echo "*** Re-included objects must be replicated"
+  peek_backend $replica_name $excluded_hash \
+    || { desaster_cleanup $replica_name; return 9; }
+  sudo cvmfs_server check -c $replica_name || { desaster_cleanup $replica_name; return 10; }
+
+  echo "*** Next snapshot must not revisit again"
+  sudo cvmfs_server snapshot $replica_name > $snapshot_log 2>&1
+  snapshot_retval=$?
+  cat $snapshot_log
+  [ $snapshot_retval -eq 0 ] || { desaster_cleanup $replica_name; return 11; }
+  grep -q "Inclusion spec changed" $snapshot_log \
+    && { desaster_cleanup $replica_name; return 12; }
+
+  echo "*** Clean up"
+  sudo cvmfs_server rmfs -f $replica_name
+  return 0
+}
