@@ -141,6 +141,8 @@ class SyncUnionTarball : public SyncUnion {
   void CreateDirectories(const std::string &target);
   void ProcessArchiveEntry(struct archive_entry *entry);
   std::string SanitizePath(const std::string &path);
+  static bool HasDotComponent(const std::string &path);
+  bool HasEndOfArchiveMarker() const;
 };  // class SyncUnionTarball
 
 }  // namespace publish
