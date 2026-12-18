@@ -246,9 +246,9 @@ cvmfs_server_ingest() {
 
   # both set
   if [ x"$user" != "x" ]; then
-    uid=$(id -u "$user")
+    uid=$(id -u "$user" 2>/dev/null)
 
-    if [ x"$uid" = xi* ]; then
+    if [ x"$uid" = "x" ]; then
       die "User set but no valid user name given"
     fi
   fi
@@ -261,15 +261,15 @@ cvmfs_server_ingest() {
     fi
   fi
   # only user set: get gid from user
-  if [ x"$group" != "x" ]; then
+  if [ x"$user" != "x" ] && [ x"$group" = "x" ]; then
     gid=$(id -g "$user")
   fi
   # use default cvmfs repo owner
   if [ x"$user" = "x" ] && [ x"$group" = "x" ] && [ $keep_ownership = false ]; then
-    uid=$(id -u "$CVMFS_USER")
-    gid=$(id -g "$CVMFS_USER")
+    uid=$(id -u "$CVMFS_USER" 2>/dev/null)
+    gid=$(id -g "$CVMFS_USER" 2>/dev/null)
 
-    if [ x"$uid" = xi* ]; then
+    if [ x"$uid" = "x" ]; then
       die "Default CVMFS_USER $CVMFS_USER for the repo does not exist"
     fi
   fi
