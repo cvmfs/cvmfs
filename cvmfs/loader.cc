@@ -166,6 +166,7 @@ bool disable_watchdog_ = false;
 bool simple_options_parsing_ = false;
 bool fuse_passthrough_ = false;
 void *library_handle_;
+string *library_path_ = NULL;
 Fence *fence_reload_;
 CvmfsExports *cvmfs_exports_;
 LoaderExports *loader_exports_;
@@ -526,6 +527,23 @@ static void CloseLibrary() {
 }
 
 
+/**
+ * True if the module closed by CloseLibrary() is still mapped.  dlclose() does
+ * not unload a library that glibc marked NODELETE, and dlopen() of the same
+ * path then returns the old module instead of the file on disk.
+ */
+static bool IsLibraryResident() {
+  if ((library_handle_ != NULL) || (library_path_ == NULL))
+    return false;
+  void *handle = dlopen(library_path_->c_str(),
+                        RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+  if (handle == NULL)
+    return false;
+  dlclose(handle);
+  return true;
+}
+
+
 static CvmfsExports *LoadLibrary(const bool debug_mode,
                                  LoaderExports *loader_exports) {
   std::string local_lib_path = "./";
@@ -556,6 +574,8 @@ static CvmfsExports *LoadLibrary(const bool debug_mode,
   for (const string &path : library_paths) {
     library_handle_ = OpenLibrary(path);
     if (nullptr != library_handle_) {
+      delete library_path_;
+      library_path_ = new string(path);
       break;
     }
     error_messages += string(dlerror()) + "\n";
@@ -613,6 +633,13 @@ Failures Reload(const int fd_progress, const bool stop_and_go,
   SendMsg2Socket(fd_progress, "Unloading Fuse module\n");
   cvmfs_exports_->fnFini();
   CloseLibrary();
+  if (IsLibraryResident()) {
+    const string msg = "WARNING: the Fuse module " + *library_path_
+                       + " could not be unloaded; the reload re-initializes"
+                       + " the running version, remount to switch versions\n";
+    LogCvmfs(kLogCvmfs, kLogSyslogWarn, "%s", msg.c_str());
+    SendMsg2Socket(fd_progress, msg);
+  }
 
   if (stop_and_go) {
     CreateFile(*socket_path_ + ".paused", 0600);

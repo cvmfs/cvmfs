@@ -303,6 +303,14 @@ if (BUILD_CVMFS)
         target_compile_options (${_target} PRIVATE ${FE_COMPILE_OPTIONS})
       endif ()
     endforeach ()
+    if (NOT APPLE)
+      foreach (_target ${name} ${name}_debug)
+        target_link_options (${_target} PRIVATE
+          "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fuse_module.map")
+        set_property (TARGET ${_target} APPEND PROPERTY
+          LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fuse_module.map)
+      endforeach ()
+    endif ()
     install (
       TARGETS      ${name}_stub ${name} ${name}_debug
       LIBRARY

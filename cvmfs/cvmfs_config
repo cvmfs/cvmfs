@@ -1515,6 +1515,84 @@ _cvmfs_is_libfuse2_pid() {
   grep -qE 'libcvmfs_fuse(_debug)?\.so' "/proc/$pid/maps" 2>/dev/null
 }
 
+_cvmfs_reload_installed_module() {
+  # Prints the installed file of the Fuse module that pid runs, as the loader
+  # finds it
+  local pid="$1"
+  local name
+  name=$(grep -oE '/libcvmfs_(fuse3|nfs)(_debug)?\.so' "/proc/$pid/maps" \
+         2>/dev/null | head -n 1)
+  [ -n "$name" ] || return 1
+  local dir
+  for dir in /usr/lib /usr/lib64; do
+    if [ -e "${dir}${name}" ]; then
+      readlink -f "${dir}${name}"
+      return
+    fi
+  done
+  return 1
+}
+
+_cvmfs_reload_runs_module() {
+  local pid="$1"
+  local module="$2"
+  awk -v m="$module" '$6 == m && NF == 6 {f = 1} END {exit !f}' \
+    "/proc/$pid/maps" 2>/dev/null
+}
+
+_cvmfs_reload_check_module() {
+  # A Fuse module that could not be unloaded keeps running after the reload,
+  # mapped from the library file that a package upgrade has since replaced.
+  local fqrn="$1"
+  local pid="$2"
+  [ "x$sys_arch" = "xLinux" ] || return 0
+  [ -n "$pid" ] && [ -r "/proc/$pid/maps" ] || return 0
+  grep -qE 'libcvmfs_(fuse3|nfs)(_debug)?\.so[^ ]* \(deleted\)$' \
+    "/proc/$pid/maps" 2>/dev/null || return 0
+  local installed
+  installed=$(_cvmfs_reload_installed_module "$pid") || return 0
+  _cvmfs_reload_runs_module "$pid" "$installed" && return 0
+  echo "WARNING: ${fqrn} (pid ${pid}) still runs the Fuse module of a" \
+       "previously installed version; unmount and remount it to switch to" \
+       "the installed version." 1>&2
+  return 1
+}
+
+_cvmfs_reload_unpin_links=
+_cvmfs_reload_unpin_module() {
+  # glibc cannot unload the 2.14 Fuse module (it defines STB_GNU_UNIQUE
+  # symbols), and dlopen() of the same path returns the resident copy.  The 2.14
+  # loader first tries ./<module>, relative to its working directory (the cache
+  # workspace).  A link there to the installed module has a different path and
+  # inode, so the loader gets a fresh copy.  The old copy stays mapped under its
+  # original path for the life of the process, so every reload needs the link,
+  # not only the first one after the upgrade.
+  local pid="$1"
+  [ "x$sys_arch" = "xLinux" ] || return 0
+  [ -n "$pid" ] && [ -r "/proc/$pid/maps" ] || return 0
+  grep -qE '/libcvmfs_fuse3(_debug)?\.so\.2\.14\.[0-9]+ \(deleted\)$' \
+    "/proc/$pid/maps" 2>/dev/null || return 0
+  local installed
+  installed=$(_cvmfs_reload_installed_module "$pid") || return 0
+  local cwd
+  cwd=$(readlink "/proc/$pid/cwd") || return 0
+  local link="${cwd}/$(basename "$installed" | sed 's/\.so\..*$/.so/')"
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    return 0
+  fi
+  ln -sfn "$installed" "$link" || return 0
+  _cvmfs_reload_unpin_links="$_cvmfs_reload_unpin_links $link"
+}
+
+_cvmfs_reload_unpin_cleanup() {
+  # A leftover link would make later reloads load this exact version again
+  local link
+  for link in $_cvmfs_reload_unpin_links; do
+    [ -L "$link" ] && rm -f "$link"
+  done
+  _cvmfs_reload_unpin_links=
+}
+
 _cvmfs_reload_pause() {
   # Helper function to put a particular repository in sleep mode
   local mountpoint="$1"
@@ -1541,6 +1619,7 @@ _cvmfs_reload_pause() {
   if [ "x${CVMFS_DEBUGLOG}" != "x" ]; then
     debug_flag="--debug"
   fi
+  _cvmfs_reload_unpin_module "$pid"
 
   echo "Pausing ${fqrn} on ${mountpoint}"
   cd "$mountpoint" &&
@@ -1598,8 +1677,12 @@ cvmfs_reload() {
       return 1
     fi
 
+    _cvmfs_reload_unpin_module "$pid"
     cvmfs2 __RELOAD__ ${CVMFS_RELOAD_SOCKETS}/cvmfs.$fqrn ${debug_flag}
-    return $?
+    local retval=$?
+    _cvmfs_reload_unpin_cleanup
+    _cvmfs_reload_check_module "$fqrn" "$pid"
+    return $retval
   fi
 
   # Organized reload of all repositories
@@ -1632,7 +1715,7 @@ cvmfs_reload() {
     echo "Another reload process has not finished yet"
     return 1
   fi
-  trap "rm -f $CVMFS_RELOAD_SOCKETS/cvmfs.pause/*; rmdir $CVMFS_RELOAD_SOCKETS/cvmfs.pause" EXIT
+  trap "_cvmfs_reload_unpin_cleanup; rm -f $CVMFS_RELOAD_SOCKETS/cvmfs.pause/*; rmdir $CVMFS_RELOAD_SOCKETS/cvmfs.pause" EXIT
 
   RETVAL=0
   local mount_list
@@ -1725,6 +1808,13 @@ cvmfs_reload() {
     done
   fi
   wait
+  _cvmfs_reload_unpin_cleanup
+
+  for m in $mount_list; do
+    get_attr fqrn "$m"; fqrn=$attr_value
+    get_attr pid "$m"; pid=$attr_value
+    [ -n "$fqrn" ] && _cvmfs_reload_check_module "$fqrn" "$pid"
+  done
 
   return $RETVAL
 }

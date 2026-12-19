@@ -1,0 +1,8 @@
+/* The loader resolves only g_cvmfs_exports.  Keeping everything else local
+ * also keeps STB_GNU_UNIQUE symbols (e.g. from template statics in libstdc++
+ * headers) out of the dynamic symbol table: glibc never unloads a library that
+ * defines one, so a reload would re-initialize the old module in place. */
+{
+  global: g_cvmfs_exports;
+  local: *;
+};
