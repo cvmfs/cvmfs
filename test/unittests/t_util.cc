@@ -14,9 +14,11 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "shortstring.h"
@@ -1290,10 +1292,20 @@ TEST_F(T_Util, StringifyLocalTime) {
     printf("Skipping test, no tzdata available.\n");
   } else {
     const time_t other = 1263843;
-    setenv("TZ", "America/Los_Angeles", true);
+    const char * const prev_tz = getenv("TZ");
+    const bool had_tz = (prev_tz != NULL);
+    const std::string saved_tz = had_tz ? prev_tz : "";
+
+    setenv("TZ", "America/Los_Angeles", 1);
     tzset();
     EXPECT_EQ(StringifyLocalTime(other), "15 Jan 1970 07:04:03 PST");
-    unsetenv("TZ");
+
+    if (had_tz) {
+      setenv("TZ", saved_tz.c_str(), 1);
+    } else {
+      unsetenv("TZ");
+    }
+    tzset();
   }
 }
 
