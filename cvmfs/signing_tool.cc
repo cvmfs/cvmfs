@@ -7,6 +7,8 @@
 #include <memory>
 #include <string>
 
+#include "config_object.h"
+#include "ingestion/ingestion_source.h"
 #include "manifest.h"
 #include "object_fetcher.h"
 #include "reflog.h"
@@ -33,7 +35,8 @@ SigningTool::Result SigningTool::Run(
     const std::string &meta_info, const std::string &reflog_chksum_path,
     const std::string &proxy, const bool garbage_collectable,
     const bool bootstrap_shortcuts, const bool return_early,
-    const std::vector<shash::Any> reflog_catalogs) {
+    const std::vector<shash::Any> reflog_catalogs,
+    const bool build_config_object) {
   shash::Any reflog_hash;
   if (reflog_chksum_path != "") {
     if (!manifest::Reflog::ReadChecksum(reflog_chksum_path, &reflog_hash)) {
@@ -134,6 +137,31 @@ SigningTool::Result SigningTool::Run(
     }
   }
 
+  // A config object in the unsigned manifest may describe another root catalog
+  shash::Any config_object_hash;
+  if (build_config_object && !return_early) {
+    std::string object;
+    std::string error;
+    if (config_object::Build(repo_name, manifest->catalog_hash(),
+                             manifest->revision(), repo_url, temp_dir,
+                             server_tool_->download_manager(), &object,
+                             &error)) {
+      upload::Spooler::CallbackPtr callback = spooler->RegisterListener(
+          &SigningTool::ConfigObjectUploadCallback, this);
+      spooler->ProcessConfigObject(new StringIngestionSource(object));
+      config_object_hash = config_object_hash_.Get();
+      spooler->UnregisterListener(callback);
+      if (config_object_hash.IsNull()) {
+        LogCvmfs(kLogCvmfs, kLogStderr, "Failed to upload config object");
+        return kError;
+      }
+    } else {
+      // Clients read the catalog instead
+      LogCvmfs(kLogCvmfs, kLogStderr,
+               "Warning: not creating a config object: %s", error.c_str());
+    }
+  }
+
   // Update Reflog database
   if (reflog.get() != nullptr) {
     reflog->BeginTransaction();
@@ -158,6 +186,14 @@ SigningTool::Result SigningTool::Run(
     if (!metainfo_hash.IsNull()) {
       if (!reflog->AddMetainfo(metainfo_hash)) {
         LogCvmfs(kLogCvmfs, kLogStderr, "Failed to add meta info to Reflog");
+        return kError;
+      }
+    }
+
+    if (!config_object_hash.IsNull()) {
+      if (!reflog->AddConfigObject(config_object_hash)) {
+        LogCvmfs(kLogCvmfs, kLogStderr,
+                 "Failed to add config object to Reflog");
         return kError;
       }
     }
@@ -213,6 +249,7 @@ SigningTool::Result SigningTool::Run(
   if (!reflog_hash.IsNull()) {
     manifest->set_reflog_hash(reflog_hash);
   }
+  manifest->set_config_object(config_object_hash);
 
   std::string signed_manifest = manifest->ExportString();
   shash::Any published_hash(manifest->GetHashAlgorithm());
@@ -232,7 +269,10 @@ SigningTool::Result SigningTool::Run(
                                  manifest->history()))
                          && (metainfo_hash.IsNull()
                              || spooler->PlaceBootstrappingShortcut(
-                                 metainfo_hash));
+                                 metainfo_hash))
+                         && (config_object_hash.IsNull()
+                             || spooler->PlaceBootstrappingShortcut(
+                                 config_object_hash));
 
     if (!success) {
       LogCvmfs(kLogCvmfs, kLogStderr,
@@ -287,6 +327,20 @@ void SigningTool::CertificateUploadCallback(
   }
   certificate_hash_.Set(certificate_hash);
 }
+
+void SigningTool::ConfigObjectUploadCallback(
+    const upload::SpoolerResult &result) {
+  shash::Any config_object_hash;
+  if (result.return_code == 0) {
+    config_object_hash = result.content_hash;
+  } else {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "Failed to upload config object (retcode: %d)",
+             result.return_code);
+  }
+  config_object_hash_.Set(config_object_hash);
+}
+
 
 void SigningTool::MetainfoUploadCallback(const upload::SpoolerResult &result) {
   shash::Any metainfo_hash;

@@ -331,6 +331,8 @@ TYPED_TEST(T_Reflog, ContainsObject) {
       h("8de3e8cbd611ce225d62341698b9408a47edf76b", shash::kSuffixMetainfo));
   rl1->AddHistory(
       h("cab790100c3b10afd7e755b3c93eaeda6a0db9ab", shash::kSuffixHistory));
+  rl1->AddConfigObject(h("f00fe8cbd611ce225d62341698b9408a47edf76b",
+                           shash::kSuffixConfigObject));
 
   EXPECT_TRUE(rl1->ContainsCatalog(
       h("b99a789dcdffff8f95b977cc8e2037fcd3960b5b", shash::kSuffixCatalog)));
@@ -348,13 +350,17 @@ TYPED_TEST(T_Reflog, ContainsObject) {
       h("cab790100c3b10afd7e755b3c93eaeda6a0db9ab", shash::kSuffixHistory)));
   EXPECT_FALSE(rl1->ContainsHistory(
       h("abcde0100c3b10afd7e755b3c93eaeda6a0db9ab", shash::kSuffixHistory)));
+  EXPECT_TRUE(rl1->ContainsConfigObject(h(
+      "f00fe8cbd611ce225d62341698b9408a47edf76b", shash::kSuffixConfigObject)));
+  EXPECT_FALSE(rl1->ContainsConfigObject(h(
+      "abcde8cbd611ce225d62341698b9408a47edf76b", shash::kSuffixConfigObject)));
 
   TestFixture::CloseReflog(rl1);
 
   Reflog *rl2 = TestFixture::OpenReflog(rp);
   ASSERT_NE(static_cast<Reflog *>(NULL), rl2);
   EXPECT_EQ(TestFixture::fqrn, rl2->fqrn());
-  EXPECT_EQ(5u, rl2->CountEntries());
+  EXPECT_EQ(6u, rl2->CountEntries());
 
   EXPECT_TRUE(rl2->ContainsCatalog(
       h("c5501bd0142cad45c4f0957cbf307e184ac1f661", shash::kSuffixCatalog)));

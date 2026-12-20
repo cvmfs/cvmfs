@@ -59,6 +59,7 @@ if (BUILD_CVMFS OR BUILD_LIBCVMFS)
        catalog_sql.cc
        clientctx.cc
        compression/compression.cc
+       config_repo_fetch.cc
        directory_entry.cc
        duplex_fuse.cc
        fd_refcount_mgr.cc
@@ -688,6 +689,7 @@ if (BUILD_SERVER)
        server_tool.cc
        session_context.cc
        signing_tool.cc
+       config_object.cc
        shortstring.cc
        sql.cc
        sqlitemem.cc
@@ -1122,6 +1124,7 @@ if(BUILD_RECEIVER)
        server_tool.cc
        session_context.cc
        signing_tool.cc
+       config_object.cc
        shortstring.cc
        ssl.cc
        statistics.cc

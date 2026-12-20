@@ -58,6 +58,7 @@ const char kSuffixPartial = 'P';
 const char kSuffixTemporary = 'T';
 const char kSuffixCertificate = 'X';
 const char kSuffixMetainfo = 'M';
+const char kSuffixConfigObject = 'F';
 
 
 /**
