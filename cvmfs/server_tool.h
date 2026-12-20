@@ -53,8 +53,10 @@ class ServerTool {
   perf::Statistics statistics_;
 
  private:
-  static const unsigned kDownloadTimeout = 60;  // 1 minute
-  static const unsigned kDownloadRetries = 3;   // 4 attempts in total
+  static const unsigned kDownloadTimeout = 60;          // 1 minute
+  static const unsigned kDownloadRetries = 3;           // 4 attempts in total
+  static const unsigned kDownloadBackoffInitMs = 2000;  // 2 seconds
+  static const unsigned kDownloadBackoffMaxMs = 5000;   // 5 seconds
 };
 
 #include "server_tool_impl.h"  // IWYU pragma: keep
