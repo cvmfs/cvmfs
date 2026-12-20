@@ -358,11 +358,20 @@ class SettingsReplica;
  */
 class SettingsRepository {
  public:
+  static const unsigned kDefaultDownloadTimeout;        // 1 minute
+  static const unsigned kDefaultDownloadRetries;        // 4 attempts
+  static const unsigned kDefaultDownloadBackoffInitMs;  // 2 seconds
+  static const unsigned kDefaultDownloadBackoffMaxMs;   // 5 seconds
+
   explicit SettingsRepository(const std::string &fqrn)
       : fqrn_(fqrn)
       , url_(std::string("http://localhost/cvmfs/") + fqrn_())
       , proxy_("")
       , tmp_dir_("/tmp")
+      , download_timeout_(kDefaultDownloadTimeout)
+      , download_retries_(kDefaultDownloadRetries)
+      , download_backoff_init_ms_(kDefaultDownloadBackoffInitMs)
+      , download_backoff_max_ms_(kDefaultDownloadBackoffMaxMs)
       , keychain_(fqrn) { }
   explicit SettingsRepository(const SettingsPublisher &settings_publisher);
   explicit SettingsRepository(const SettingsReplica &settings_replica);
@@ -371,12 +380,24 @@ class SettingsRepository {
   void SetProxy(const std::string &proxy);
   void SetTmpDir(const std::string &tmp_dir);
   void SetCertBundle(const std::string &cert_bundle);
+  void SetDownloadTimeout(unsigned timeout_sec);
+  void SetDownloadRetries(unsigned max_retries);
+  void SetDownloadBackoffInitMs(unsigned backoff_init_ms);
+  void SetDownloadBackoffMaxMs(unsigned backoff_max_ms);
 
   std::string fqrn() const { return fqrn_(); }
   std::string url() const { return url_(); }
   std::string proxy() const { return proxy_(); }
   std::string tmp_dir() const { return tmp_dir_(); }
   std::string cert_bundle() const { return cert_bundle_(); }
+  unsigned download_timeout() const { return download_timeout_(); }
+  unsigned download_retries() const { return download_retries_(); }
+  unsigned download_backoff_init_ms() const {
+    return download_backoff_init_ms_();
+  }
+  unsigned download_backoff_max_ms() const {
+    return download_backoff_max_ms_();
+  }
 
   const SettingsKeychain &keychain() const { return keychain_; }
   SettingsKeychain *GetKeychain() { return &keychain_; }
@@ -389,6 +410,10 @@ class SettingsRepository {
   // Currently only used for testing, steered by X509_CERT_BUNDLE
   // in /etc/cvmfs/server.local
   Setting<std::string> cert_bundle_;
+  Setting<unsigned> download_timeout_;
+  Setting<unsigned> download_retries_;
+  Setting<unsigned> download_backoff_init_ms_;
+  Setting<unsigned> download_backoff_max_ms_;
 
   SettingsKeychain keychain_;
 };  // class SettingsRepository
@@ -411,6 +436,12 @@ class SettingsPublisher {
       , is_silent_(false)
       , is_managed_(false)
       , ignore_invalid_lease_(false)
+      , download_timeout_(SettingsRepository::kDefaultDownloadTimeout)
+      , download_retries_(SettingsRepository::kDefaultDownloadRetries)
+      , download_backoff_init_ms_(
+            SettingsRepository::kDefaultDownloadBackoffInitMs)
+      , download_backoff_max_ms_(
+            SettingsRepository::kDefaultDownloadBackoffMaxMs)
       , storage_(fqrn_())
       , transaction_(fqrn_())
       , keychain_(fqrn_()) { }
@@ -423,6 +454,10 @@ class SettingsPublisher {
   void SetIsSilent(bool value);
   void SetIsManaged(bool value);
   void SetIgnoreInvalidLease(bool value);
+  void SetDownloadTimeout(unsigned timeout_sec);
+  void SetDownloadRetries(unsigned max_retries);
+  void SetDownloadBackoffInitMs(unsigned backoff_init_ms);
+  void SetDownloadBackoffMaxMs(unsigned backoff_max_ms);
 
   std::string GetReadOnlyXAttr(const std::string &attr);
 
@@ -437,6 +472,14 @@ class SettingsPublisher {
   bool is_silent() const { return is_silent_(); }
   bool is_managed() const { return is_managed_(); }
   bool ignore_invalid_lease() const { return ignore_invalid_lease_(); }
+  unsigned download_timeout() const { return download_timeout_(); }
+  unsigned download_retries() const { return download_retries_(); }
+  unsigned download_backoff_init_ms() const {
+    return download_backoff_init_ms_();
+  }
+  unsigned download_backoff_max_ms() const {
+    return download_backoff_max_ms_();
+  }
 
   const SettingsStorage &storage() const { return storage_; }
   const SettingsTransaction &transaction() const { return transaction_; }
@@ -457,6 +500,10 @@ class SettingsPublisher {
   // When trying to drop the session, ignore an invalid lease failure. Useful
   // to recover a publisher with abort -f.
   Setting<bool> ignore_invalid_lease_;
+  Setting<unsigned> download_timeout_;
+  Setting<unsigned> download_retries_;
+  Setting<unsigned> download_backoff_init_ms_;
+  Setting<unsigned> download_backoff_max_ms_;
 
   SettingsStorage storage_;
   SettingsTransaction transaction_;

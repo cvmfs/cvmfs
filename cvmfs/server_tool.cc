@@ -4,7 +4,30 @@
 
 #include "server_tool.h"
 
+#include <cstdlib>
+#include <limits>
+
 #include "util/posix.h"
+#include "util/string.h"
+
+namespace {
+
+bool ParseUnsignedEnv(const char *name, unsigned *out, unsigned scale = 1) {
+  const char *env = getenv(name);
+  if (env == NULL || env[0] == '\0')
+    return false;
+  for (const char *p = env; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9')
+      return false;
+  }
+  const uint64_t parsed = String2Uint64(env);
+  if (scale > 0 && parsed > std::numeric_limits<unsigned>::max() / scale)
+    return false;
+  *out = static_cast<unsigned>(parsed * scale);
+  return true;
+}
+
+}  // namespace
 
 ServerTool::ServerTool() { }
 
@@ -27,8 +50,19 @@ bool ServerTool::InitDownloadManager(const bool follow_redirects,
           perf::StatisticsTemplate("download", statistics())));
   assert(download_manager_.get() != nullptr);
 
-  download_manager_->SetTimeout(kDownloadTimeout, kDownloadTimeout);
-  download_manager_->SetRetryParameters(kDownloadRetries, 2000, 5000);
+  unsigned timeout = kDownloadTimeout;
+  unsigned max_retries = kDownloadRetries;
+  unsigned backoff_init_ms = kDownloadBackoffInitMs;
+  unsigned backoff_max_ms = kDownloadBackoffMaxMs;
+
+  ParseUnsignedEnv("CVMFS_TIMEOUT", &timeout);
+  ParseUnsignedEnv("CVMFS_MAX_RETRIES", &max_retries);
+  ParseUnsignedEnv("CVMFS_BACKOFF_INIT", &backoff_init_ms, 1000);
+  ParseUnsignedEnv("CVMFS_BACKOFF_MAX", &backoff_max_ms, 1000);
+
+  download_manager_->SetTimeout(timeout, timeout);
+  download_manager_->SetRetryParameters(max_retries, backoff_init_ms,
+                                        backoff_max_ms);
   download_manager_->UseSystemCertificatePath();
 
   if (proxy != "") {

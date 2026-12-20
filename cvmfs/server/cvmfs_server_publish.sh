@@ -198,7 +198,13 @@ cvmfs_server_publish() {
     local log_level=
     [ "x$CVMFS_LOG_LEVEL" != x ] && log_level="-z $CVMFS_LOG_LEVEL"
 
-    local sync_command="$(__swissknife_cmd dbg) sync \
+    local download_env=""
+    [ "x$CVMFS_TIMEOUT" != x ] && download_env="${download_env}CVMFS_TIMEOUT=$CVMFS_TIMEOUT "
+    [ "x$CVMFS_MAX_RETRIES" != x ] && download_env="${download_env}CVMFS_MAX_RETRIES=$CVMFS_MAX_RETRIES "
+    [ "x$CVMFS_BACKOFF_INIT" != x ] && download_env="${download_env}CVMFS_BACKOFF_INIT=$CVMFS_BACKOFF_INIT "
+    [ "x$CVMFS_BACKOFF_MAX" != x ] && download_env="${download_env}CVMFS_BACKOFF_MAX=$CVMFS_BACKOFF_MAX "
+
+    local sync_command="${download_env}$(__swissknife_cmd dbg) sync \
         -u /cvmfs/$name                                \
         -s ${scratch_dir}                              \
         -c ${spool_dir}/rdonly                         \
@@ -318,7 +324,7 @@ cvmfs_server_publish() {
       sync_command="$sync_command -B"
     fi
 
-    local tag_command="$(__swissknife_cmd dbg) tag_edit \
+    local tag_command="${download_env}$(__swissknife_cmd dbg) tag_edit \
       -r $upstream                                      \
       -w $stratum0                                      \
       -t ${spool_dir}/tmp                               \
@@ -344,7 +350,7 @@ cvmfs_server_publish() {
       tag_command="$tag_command -D \"$tag_description\""
     fi
 
-    local tag_command_undo_tags="$(__swissknife_cmd dbg) tag_edit \
+    local tag_command_undo_tags="${download_env}$(__swissknife_cmd dbg) tag_edit \
       -r $upstream                                                \
       -w $stratum0                                                \
       -t ${spool_dir}/tmp                                         \
