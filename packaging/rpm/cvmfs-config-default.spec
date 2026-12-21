@@ -1,7 +1,7 @@
 Summary: CernVM File System Default Configuration and Public Keys
 Name: cvmfs-config-default
-Version: 2.2
-Release: 2
+Version: 2.3
+Release: 1
 Source0: cern-it1.cern.ch.pub
 Source1: cern-it4.cern.ch.pub
 Source2: cern-it5.cern.ch.pub
@@ -80,6 +80,11 @@ install -D -m 444 "%{SOURCE9}" $RPM_BUILD_ROOT%{_sysconfdir}/cvmfs/config.d/READ
 %config %{_sysconfdir}/cvmfs/config.d/*
 
 %changelog
+* Mon Dec 21 2026 Dave Dykstra <dwd@fnal.gov> - 2.3-1
+- Change stratum 1 ports to 8000 for direct and to 8080 where available
+  for CDN. In particular this is needed because the BNL stratum 1 no
+  longer has port 80 open.
+
 * Fri Dec 19 2025 Steve Traylen <steve.traylen@cern.ch> - 2.2-2
 - Package now owns /etc/cvmfs, /etc/cvmfs/keys, ... directories
 
