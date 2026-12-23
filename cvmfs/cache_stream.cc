@@ -399,7 +399,7 @@ int StreamingCacheManager::OpenFromTxn(void *txn) {
 
 void *StreamingCacheManager::DoSaveState() {
   SavedState *state = new SavedState();
-  state->fd_table = fd_table_.Clone();
+  state->fd_table = fd_table_.SaveToLegacy();
   state->state_backing_cachemgr = cache_mgr_->SaveState(-1);
   return state;
 }
@@ -413,7 +413,7 @@ int StreamingCacheManager::DoRestoreState(void *data) {
 
   const int new_backing_root_fd = cache_mgr_->RestoreState(
       -1, state->state_backing_cachemgr);
-  fd_table_.AssignFrom(*state->fd_table);
+  fd_table_.RestoreFromLegacy(*state->fd_table);
 
   int new_root_fd = -1;
   if (handle_root.IsValid()) {
