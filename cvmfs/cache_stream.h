@@ -158,7 +158,7 @@ class StreamingCacheManager : public CacheManager {
   download::DownloadManager *external_download_mgr_;
 
   pthread_mutex_t *lock_fd_table_;
-  FdTable<FdInfo> fd_table_;
+  LazyFdTable<FdInfo> fd_table_;
 
   /// A small in-memory cache to avoid frequent re-downloads if multiple blocks
   /// from the same chunk are read
