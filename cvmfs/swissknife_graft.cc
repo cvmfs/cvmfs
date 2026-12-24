@@ -66,17 +66,20 @@ bool swissknife::CommandGraft::ChecksumFdWithChunks(
     flush = (static_cast<size_t>(bytes_read) < in_buf_size);
 
     // If possible, make progress on deflate.
-    unsigned char *cur_out_buf = out_buf;
-    size_t avail_out = zlib::kZChunk;
-    compressor->Deflate(flush, &cur_in_buf, &avail_in, &cur_out_buf,
-                        &avail_out);
-    if (do_chunk) {
-      shash::Update(out_buf, avail_out, chunk_hash_context);
-      if (generate_bulk_hash_)
+    bool done;
+    do {
+      unsigned char *cur_out_buf = out_buf;
+      size_t avail_out = zlib::kZChunk;
+      done = compressor->Deflate(flush, &cur_in_buf, &avail_in, &cur_out_buf,
+                                 &avail_out);
+      if (do_chunk) {
+        shash::Update(out_buf, avail_out, chunk_hash_context);
+        if (generate_bulk_hash_)
+          shash::Update(out_buf, avail_out, file_hash_context);
+      } else {
         shash::Update(out_buf, avail_out, file_hash_context);
-    } else {
-      shash::Update(out_buf, avail_out, file_hash_context);
-    }
+      }
+    } while (flush && !done);
 
     if (!avail_in) {
       // All bytes are consumed; set the buffer back to the beginning.
