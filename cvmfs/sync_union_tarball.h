@@ -85,6 +85,9 @@ class SyncUnionTarball : public SyncUnion {
   const bool tolerate_missing_hardlinks_;
   std::set<std::string>
       know_directories_;  ///< directory that we know already exist
+  /// directories with an entry of their own in the archive so far, in contrast
+  /// to the ones created by CreateDirectories()
+  std::set<std::string> archive_directories_;
 
   /**
    * directories where we found catalog marker, after the main traverse we
@@ -139,6 +142,7 @@ class SyncUnionTarball : public SyncUnion {
    * @param target the directory to create
    */
   void CreateDirectories(const std::string &target);
+  void CreateCatalogAt(const std::string &directory);
   void ProcessArchiveEntry(struct archive_entry *entry);
   std::string SanitizePath(const std::string &path);
   static bool HasDotComponent(const std::string &path);

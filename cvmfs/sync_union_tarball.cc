@@ -209,11 +209,7 @@ void SyncUnionTarball::Traverse() {
              dir != to_create_catalog_dirs_.end();
              ++dir) {
           assert(dirs_.find(*dir) != dirs_.end());
-          const SharedPtr<SyncItem> to_mark = dirs_[*dir];
-          assert(to_mark->IsDirectory());
-          to_mark->SetCatalogMarker();
-          to_mark->MakePlaceholderDirectory();
-          ProcessDirectory(to_mark);
+          CreateCatalogAt(*dir);
         }
         return;  // Only successful exit point
         break;
@@ -314,6 +310,7 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
     ProcessUnmaterializedDirectory(sync_entry);
     dirs_[complete_path] = sync_entry;
     know_directories_.insert(complete_path);
+    archive_directories_.insert(complete_path);
 
     read_archive_signal_->Wakeup();  // We don't need to read data and we
                                      // can read the next header
@@ -322,7 +319,15 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
     // inside the process pipeline we will wake up the signal
     ProcessFile(sync_entry);
     if (filename == ".cvmfscatalog") {
-      to_create_catalog_dirs_.insert(parent_path);
+      // If the directory itself is already known, create the nested catalog
+      // right away.  Otherwise all the entries of the directory are first added
+      // to the parent catalog and moved to the nested catalog in the end.
+      if (archive_directories_.find(parent_path)
+          != archive_directories_.end()) {
+        CreateCatalogAt(parent_path);
+      } else {
+        to_create_catalog_dirs_.insert(parent_path);
+      }
     }
 
   } else if (sync_entry->IsSymlink() || sync_entry->IsFifo()
@@ -351,6 +356,14 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
     //
     // read_archive_signal_->Wakeup();
   }
+}
+
+void SyncUnionTarball::CreateCatalogAt(const std::string &directory) {
+  const SharedPtr<SyncItem> to_mark = dirs_[directory];
+  assert(to_mark->IsDirectory());
+  to_mark->SetCatalogMarker();
+  to_mark->MakePlaceholderDirectory();
+  ProcessDirectory(to_mark);
 }
 
 std::string SyncUnionTarball::SanitizePath(const std::string &path) {
