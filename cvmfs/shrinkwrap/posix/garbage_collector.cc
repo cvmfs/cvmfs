@@ -26,18 +26,30 @@
  * This file contains a fixed length concatenation of
  * inodes (type ino_t) which should be checked
  * and deleted upon garbage collection
+ *
+ * Logs the reason and returns false if the garbage directory cannot be created
+ * or the file cannot be opened.
  */
-void InitializeGarbageCollection(struct fs_traversal_context *ctx) {
+bool InitializeGarbageCollection(struct fs_traversal_context *ctx) {
   struct fs_traversal_posix_context
       *posix_ctx = reinterpret_cast<struct fs_traversal_posix_context *>(
           ctx->ctx);
-  int res2 = mkdir((std::string(ctx->data) + POSIX_GARBAGE_DIR).c_str(), 0700);
-  assert(res2 == 0 || errno == EEXIST);
-  std::string gc_path = std::string(ctx->data) + POSIX_GARBAGE_DIR
-                        + POSIX_GARBAGE_FLAGGED_FILE;
+  const std::string gc_dir = std::string(ctx->data) + POSIX_GARBAGE_DIR;
+  const int res2 = mkdir(gc_dir.c_str(), 0700);
+  if (res2 != 0 && errno != EEXIST) {
+    LogCvmfs(kLogCvmfs, kLogStderr,
+             "Failed to create garbage directory '%s' (%s)", gc_dir.c_str(),
+             strerror(errno));
+    return false;
+  }
+  std::string gc_path = gc_dir + POSIX_GARBAGE_FLAGGED_FILE;
   if (FileExists(gc_path)) {
     FILE *gc_flagged_file = fopen(gc_path.c_str(), "r");
-    assert(gc_flagged_file != NULL);
+    if (gc_flagged_file == NULL) {
+      LogCvmfs(kLogCvmfs, kLogStderr, "Failed to open '%s' (%s)",
+               gc_path.c_str(), strerror(errno));
+      return false;
+    }
     while (true) {
       ino_t cur_ino;
       size_t read = fread(&cur_ino, sizeof(ino_t), 1, gc_flagged_file);
@@ -51,6 +63,7 @@ void InitializeGarbageCollection(struct fs_traversal_context *ctx) {
     int res = fclose(gc_flagged_file);
     assert(res == 0);
   }
+  return true;
 }
 
 /**

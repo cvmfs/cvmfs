@@ -74,6 +74,27 @@ TEST_F(T_FsPosix, InitParallel) {
 }
 
 
+TEST_F(T_FsPosix, InitDataDirFailure) {
+  // Regular files in place of directories make mkdir() fail for root, too
+
+  // The data directory itself cannot be created
+  CreateFile("./data-is-a-file", 0600);
+  EXPECT_TRUE(interface_->initialize("InitDataDirFailure-2", "./",
+                                     "./data-is-a-file", NULL, 1)
+              == NULL);
+
+  // Subdirectories of the data directory cannot be created
+  ASSERT_TRUE(MkdirDeep("./data-blocked", 0700));
+  CreateFile("./data-blocked/00", 0600);
+  EXPECT_TRUE(interface_->initialize("InitDataDirFailure-3", "./",
+                                     "./data-blocked", NULL, 1)
+              == NULL);
+  EXPECT_TRUE(interface_->initialize("InitDataDirFailure-4", "./",
+                                     "./data-blocked", NULL, 8)
+              == NULL);
+}
+
+
 TEST_F(T_FsPosix, ListDir) {
   ASSERT_TRUE(MkdirDeep("./ListDir/testdir", 0700));
   const bool ignore_failure = false;
