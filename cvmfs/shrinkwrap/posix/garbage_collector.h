@@ -13,7 +13,7 @@ struct posix_gc_thread {
   unsigned thread_num;
 };
 
-void InitializeGarbageCollection(struct fs_traversal_context *ctx);
+bool InitializeGarbageCollection(struct fs_traversal_context *ctx);
 void FinalizeGarbageCollection(struct fs_traversal_context *ctx);
 int RunGarbageCollection(struct fs_traversal_context *ctx);
 
