@@ -150,19 +150,12 @@ static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
   //          header_line.c_str());
 
   // Check http status codes
-  if (HasPrefix(header_line, "HTTP/1.", false)) {
+  if (HasPrefix(header_line, "HTTP/", false)) {
     if (header_line.length() < 10) {
       return 0;
     }
 
-    unsigned i;
-    for (i = 8; (i < header_line.length()) && (header_line[i] == ' '); ++i) {
-    }
-
-    // Code is initialized to -1
-    if (header_line.length() > i + 2) {
-      info->SetHttpCode(DownloadManager::ParseHttpCode(&header_line[i]));
-    }
+    info->SetHttpCode(DownloadManager::ParseStatusLine(header_line));
 
     if ((info->http_code() / 100) == 2) {
       return num_bytes;
@@ -468,6 +461,22 @@ int DownloadManager::ParseHttpCode(const char digits[3]) {
     factor /= 10;
   }
   return result;
+}
+
+
+/**
+ * Gets the status code out of "HTTP/1.1 200 OK". As of HTTP/2, there is neither
+ * a minor version nor a reason: "HTTP/2 200".
+ * Returns -1 if there is no valid code.
+ */
+int DownloadManager::ParseStatusLine(const string &status_line) {
+  const size_t pos_space = status_line.find(' ');
+  if (pos_space == string::npos)
+    return -1;
+  const size_t pos_code = status_line.find_first_not_of(' ', pos_space);
+  if ((pos_code == string::npos) || (pos_code + 3 > status_line.length()))
+    return -1;
+  return ParseHttpCode(&status_line[pos_code]);
 }
 
 

@@ -702,6 +702,17 @@ TEST_F(T_Download, ParseHttpCode) {
   EXPECT_EQ(999, DownloadManager::ParseHttpCode(digits));
 }
 
+TEST_F(T_Download, ParseStatusLine) {
+  EXPECT_EQ(200, DownloadManager::ParseStatusLine("HTTP/1.1 200 OK\r\n"));
+  EXPECT_EQ(404, DownloadManager::ParseStatusLine("HTTP/1.0  404\r\n"));
+  EXPECT_EQ(200, DownloadManager::ParseStatusLine("HTTP/2 200 \r\n"));
+  EXPECT_EQ(503, DownloadManager::ParseStatusLine("HTTP/3 503"));
+  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 20"));
+  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 abc\r\n"));
+  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 "));
+  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/1.1"));
+}
+
 TEST_F(T_Download, EscapeUrl) {
   const std::string url = "http://ab0341.¡ÿϦ랝";  // c2a1 c3bf cfa6 eb9e9d
   const std::string correct = "http://ab0341.%C2%A1%C3%BF%CF%A6%EB%9E%9D";
