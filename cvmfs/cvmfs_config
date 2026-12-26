@@ -7,6 +7,9 @@ INSTALL_BASE=$(echo "$SCRIPT_LOCATION" | sed -e 's/^\(.*\)\/bin$/\1/')
 INSTALL_BASE=$(echo "$INSTALL_BASE" | sed -e 's/^\(.*\)\/sbin$/\1/')
 SBIN_BASE="$( [ x"$INSTALL_BASE" = x"/usr" ] && echo "/sbin" || echo "${INSTALL_BASE}/sbin" )"
 
+# Warn if the cache quota leaves less than 15% free space on the file system
+CVMFS_CONFIG_CHECK_CACHE_MARGIN=${CVMFS_CONFIG_CHECK_CACHE_MARGIN:-1}
+
 # manpage generation with help2man might run when /etc/cvmfs/config.sh isn't available yet
 # Since config.sh isn't necessary for the help text, skip the check when only doing --help
 CVMFS_CONFIG_SKIP_ENV_PROBE=0
@@ -577,6 +580,34 @@ cvmfs_setup() {
 }
 
 
+# Checks that the cache quota fits on the file system hosting the cache directory.
+check_cache_partition_size() {
+  local fqrn="$1"
+  local cache_dir="$2"
+  local quota_limit="$3"
+
+  [ "$quota_limit" -ge 0 ] || return 0
+
+  local cache_dir_parent="$cache_dir"
+  while [ ! -d "$cache_dir_parent" ]; do
+    cache_dir_parent=$(dirname "$cache_dir_parent")
+  done
+  local total_kb=$(df -Pk "$cache_dir_parent" | tail -n 1 | awk '{print $2}')
+  local total_mb=$(($total_kb/1024))
+
+  if [ "$quota_limit" -gt $total_mb ]; then
+    echo "Error: file system hosting the cache for $fqrn too small (quota: ${quota_limit}M, total space: ${total_mb}M)."
+    return 2
+  fi
+  if [ "$CVMFS_CONFIG_CHECK_CACHE_MARGIN" = "1" ] && \
+     [ $(($quota_limit*115/100)) -gt $total_mb ]; then
+    echo "Warning: less than 15% safety margin on file system hosting the cache for $fqrn (quota: ${quota_limit}M, total space: ${total_mb}M)."
+    return 1
+  fi
+  return 0
+}
+
+
 cvmfs_chksetup() {
   local num_warnings
   local num_errors
@@ -952,22 +983,11 @@ cvmfs_chksetup() {
       fi
 
       # Compare quota limit with available space on the file system hosting the cache
-      if [ ${CVMFS_QUOTA_LIMIT:-0} -ge 0 ]; then
-        local cache_dir_parent="$cache_dir"
-        while [ ! -d "$cache_dir_parent" ]; do
-          cache_dir_parent=$(dirname "$cache_dir_parent")
-        done
-        local total_kb=$(df -Pk "$cache_dir_parent" | tail -n 1 | awk '{print $2}')
-        local total_mb=$(($total_kb/1024))
-        if [ ${CVMFS_QUOTA_LIMIT:-0} -gt $total_mb ]; then
-          echo "Error: file system hosting the cache for $fqrn too small (quota: ${CVMFS_QUOTA_LIMIT}M, total space: ${total_mb}M)."
-          num_errors=$(($num_errors+1))
-        fi
-        if [ $((${CVMFS_QUOTA_LIMIT:-0}*115/100)) -gt $total_mb ]; then
-          echo "Warning: less than 15% safety margin on file system hosting the cache for $fqrn (quota: ${CVMFS_QUOTA_LIMIT}M, total space: ${total_mb}M)."
-          num_warnings=$(($num_warnings+1))
-        fi
-      fi
+      check_cache_partition_size "$fqrn" "$cache_dir" "${CVMFS_QUOTA_LIMIT:-0}"
+      case $? in
+        1) num_warnings=$(($num_warnings+1)) ;;
+        2) num_errors=$(($num_errors+1)) ;;
+      esac
 
       # Syntax check for switches
       for parameter in $switch_list; do
@@ -1102,6 +1122,23 @@ cvmfs_chksetup() {
       fi
     fi
   done
+
+  # check that disk space and quota limit are compatible
+  # when CVMFS_REPOSITORIES is not set.
+  if [ -z "$repo_list" ]; then
+    local default_cache_dir
+    if check_is_on CVMFS_SHARED_CACHE; then
+      default_cache_dir="$CVMFS_CACHE_BASE/shared"
+    else
+      default_cache_dir="$CVMFS_CACHE_BASE"
+    fi
+    check_cache_partition_size "the default configuration" \
+      "$default_cache_dir" "${CVMFS_QUOTA_LIMIT:-0}"
+    case $? in
+      1) num_warnings=$(($num_warnings+1)) ;;
+      2) num_errors=$(($num_errors+1)) ;;
+    esac
+  fi
 
   if [ $(($num_warnings+$num_errors)) -eq 0 ]; then
     echo "OK"
