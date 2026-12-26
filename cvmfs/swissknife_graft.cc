@@ -10,11 +10,29 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 #include "crypto/hash.h"
 #include "util/fs_traversal.h"
 #include "util/posix.h"
+
+/**
+ * Adds the compressed input to the hash.  With flush, the input is the end of the
+ * compressed object.
+ */
+static void CompressAndHash(unsigned char *input, size_t size, bool flush,
+                            zlib::Compressor *compressor,
+                            shash::ContextPtr hash_context) {
+  unsigned char out_buf[zlib::kZChunk];
+  bool done;
+  do {
+    unsigned char *cur_out_buf = out_buf;
+    size_t out_size = sizeof(out_buf);
+    done = compressor->Deflate(flush, &input, &size, &cur_out_buf, &out_size);
+    shash::Update(out_buf, out_size, hash_context);
+  } while (!done);
+}
 
 bool swissknife::CommandGraft::ChecksumFdWithChunks(
     int fd, zlib::Compressor *compressor, uint64_t *file_size,
@@ -25,12 +43,7 @@ bool swissknife::CommandGraft::ChecksumFdWithChunks(
   }
   *file_size = 0;
   shash::Any chunk_hash(hash_alg_);
-  ssize_t bytes_read;
   unsigned char in_buf[zlib::kZChunk];
-  unsigned char *cur_in_buf = in_buf;
-  size_t in_buf_size = zlib::kZChunk;
-  unsigned char out_buf[zlib::kZChunk];
-  size_t avail_in = 0;
 
   // Initialize the file and per-chunk checksums
   shash::ContextPtr file_hash_context(hash_alg_);
@@ -48,55 +61,39 @@ bool swissknife::CommandGraft::ChecksumFdWithChunks(
     }
     chunk_offsets->push_back(0);
   }
+  // Every chunk is an object of its own and thus compressed separately
+  std::unique_ptr<zlib::Compressor> chunk_compressor(
+      zlib::Compressor::Construct(compression_alg_));
 
-  bool flush = 0;
+  bool eof;
   do {
-    bytes_read = read(fd, cur_in_buf + avail_in, in_buf_size);
-    if (-1 == bytes_read) {
-      if (errno == EINTR) {
-        continue;
-      }
+    // Pipes can return less than requested before the end of the input
+    const ssize_t bytes_read = SafeRead(fd, in_buf, sizeof(in_buf));
+    if (bytes_read < 0) {
       LogCvmfs(kLogCvmfs, kLogStderr, "Failure when reading file: %s",
                strerror(errno));
       return false;
     }
     *file_size += bytes_read;
-    avail_in += bytes_read;
+    eof = static_cast<size_t>(bytes_read) < sizeof(in_buf);
 
-    flush = (static_cast<size_t>(bytes_read) < in_buf_size);
+    if (!do_chunk || generate_bulk_hash_)
+      CompressAndHash(in_buf, bytes_read, eof, compressor, file_hash_context);
+    if (!do_chunk)
+      continue;
 
-    // If possible, make progress on deflate.
-    bool done;
-    do {
-      unsigned char *cur_out_buf = out_buf;
-      size_t avail_out = zlib::kZChunk;
-      done = compressor->Deflate(flush, &cur_in_buf, &avail_in, &cur_out_buf,
-                                 &avail_out);
-      if (do_chunk) {
-        shash::Update(out_buf, avail_out, chunk_hash_context);
-        if (generate_bulk_hash_)
-          shash::Update(out_buf, avail_out, file_hash_context);
-      } else {
-        shash::Update(out_buf, avail_out, file_hash_context);
-      }
-    } while (flush && !done);
-
-    if (!avail_in) {
-      // All bytes are consumed; set the buffer back to the beginning.
-      cur_in_buf = in_buf;
-      in_buf_size = zlib::kZChunk;
-    } else {
-      in_buf_size = zlib::kZChunk - (cur_in_buf - in_buf) - avail_in;
-    }
-
+    const bool chunk_done = *file_size - chunk_offsets->back() >= chunk_size_;
+    CompressAndHash(in_buf, bytes_read, eof || chunk_done,
+                    chunk_compressor.get(), chunk_hash_context);
     // Start a new hash if current one is above threshold
-    if (do_chunk && (*file_size - chunk_offsets->back() >= chunk_size_)) {
+    if (chunk_done && !eof) {
       shash::Final(chunk_hash_context, &chunk_hash);
       chunk_offsets->push_back(*file_size);
       chunk_checksums->push_back(chunk_hash);
       shash::Init(chunk_hash_context);
+      chunk_compressor.reset(zlib::Compressor::Construct(compression_alg_));
     }
-  } while (!flush);
+  } while (!eof);
 
   shash::Final(file_hash_context, file_hash);
   if (do_chunk) {
