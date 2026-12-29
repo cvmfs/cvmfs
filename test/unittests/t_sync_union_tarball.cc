@@ -113,13 +113,16 @@ class OrderSyncMediator : public publish::MockSyncMediator {
   virtual void Touch(SharedPtr<publish::SyncItem> entry) { Record(entry); }
 
   std::string order;
+  unsigned last_catalog_mode = 0;  ///< mode of the last nested catalog root
 
  private:
   void Record(SharedPtr<publish::SyncItem> entry) {
-    if (entry->IsDirectory() && entry->HasCatalogMarker())
+    if (entry->IsDirectory() && entry->HasCatalogMarker()) {
       order += "[" + entry->GetRelativePath() + "] ";
-    else if (entry->IsRegularFile())
+      last_catalog_mode = entry->CreateBasicCatalogDirent(false).mode();
+    } else if (entry->IsRegularFile()) {
       order += entry->GetRelativePath() + " ";
+    }
   }
 };
 
@@ -207,6 +210,27 @@ TEST_F(T_SyncUnionTarball, LateNestedCatalog) {
   sync_union.Traverse();
   EXPECT_EQ("tmpsync/pkg/.cvmfscatalog tmpsync/pkg/file [tmpsync/pkg] ",
             mediator.order);
+}
+
+// If the directory is repeated after its nested catalog was created, as in
+// archives extended by `tar -r`, the attributes of the last entry are used.
+TEST_F(T_SyncUnionTarball, RepeatedNestedCatalogDirectory) {
+  std::vector<TarMember> members;
+  members.push_back(TarMember("pkg", AE_IFDIR, 0755));
+  members.push_back(TarMember("pkg/.cvmfscatalog", AE_IFREG));
+  members.push_back(TarMember("pkg", AE_IFDIR, 0750));
+  members.push_back(TarMember("pkg", AE_IFDIR, 0700));
+  members.push_back(TarMember("pkg/file", AE_IFREG));
+  const std::string tar_filename = WriteTarFile(BuildTar(members));
+  OrderSyncMediator mediator;
+  publish::SyncUnionTarball sync_union(&mediator, "", tar_filename, "tmpsync",
+                                       -1u, -1u, "", false);
+  EXPECT_TRUE(sync_union.Initialize());
+  sync_union.Traverse();
+  EXPECT_EQ("tmpsync/pkg/.cvmfscatalog [tmpsync/pkg] tmpsync/pkg/file "
+            "[tmpsync/pkg] ",
+            mediator.order);
+  EXPECT_EQ(0700U, mediator.last_catalog_mode & 07777);
 }
 
 // A tar header block with a bad checksum makes libarchive return

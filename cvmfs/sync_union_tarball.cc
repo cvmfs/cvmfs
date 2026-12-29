@@ -308,6 +308,12 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
       sync_entry->MakePlaceholderDirectory();
     }
     ProcessUnmaterializedDirectory(sync_entry);
+    if (archive_directories_.find(complete_path) != archive_directories_.end()
+        && dirs_[complete_path]->HasCatalogMarker()) {
+      // The nested catalog was already created with the attributes of an
+      // earlier entry for the same directory.  Update them in the end.
+      to_create_catalog_dirs_.insert(complete_path);
+    }
     dirs_[complete_path] = sync_entry;
     know_directories_.insert(complete_path);
     archive_directories_.insert(complete_path);
