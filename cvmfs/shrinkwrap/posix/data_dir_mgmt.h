@@ -22,7 +22,8 @@
  * this process might be very slow, which is why the top level directories
  * (and their independent subtrees) are distributed over the
  * fs_traversal_posix_context::num_threads worker threads.
+ * Logs the reason and returns false if a directory cannot be created.
  */
-void InitializeDataDirectory(struct fs_traversal_context *ctx);
+bool InitializeDataDirectory(struct fs_traversal_context *ctx);
 
 #endif  // CVMFS_SHRINKWRAP_POSIX_DATA_DIR_MGMT_H_

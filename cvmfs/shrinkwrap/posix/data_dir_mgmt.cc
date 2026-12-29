@@ -7,12 +7,14 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <algorithm>
 #include <string>
 
 #include "helpers.h"
 #include "shrinkwrap/fs_traversal_interface.h"
+#include "util/logging.h"
 #include "util/posix.h"
 #include "util/smalloc.h"
 
@@ -26,6 +28,7 @@ struct posix_dir_init_thread {
   mode_t mode;
   unsigned thread_total;
   unsigned thread_num;
+  int error;  // set by the worker: 0 on success, errno otherwise
 };
 
 /**
@@ -42,9 +45,12 @@ static std::string DirLevelName(unsigned i) {
   return std::string(hex);
 }
 
-static void PosixMkdir(const std::string &path, mode_t mode) {
+/**
+ * Returns 0 if the directory was created or exists already, errno otherwise
+ */
+static int PosixMkdir(const std::string &path, mode_t mode) {
   const int res = mkdir(path.c_str(), mode);
-  assert(res == 0 || errno == EEXIST);
+  return (res == 0 || errno == EEXIST) ? 0 : errno;
 }
 
 /**
@@ -55,25 +61,32 @@ static void PosixMkdir(const std::string &path, mode_t mode) {
  * If the last directory of a level exists we assume that the level was fully
  * created by a previous run and only descend into it. This keeps the cost of
  * re-initializing an existing destination at O(kDirLevels).
+ *
+ * Stops at the first directory that cannot be created. Returns 0 on success,
+ * errno otherwise.
  */
-static void PosixCheckDirStructure(const std::string &cur_path, mode_t mode,
-                                   unsigned depth) {
+static int PosixCheckDirStructure(const std::string &cur_path, mode_t mode,
+                                  unsigned depth) {
   if (depth > kDirLevels)
-    return;
+    return 0;
   const std::string max_dir_name = DirLevelName(kDirsPerLevel - 1);
   if (DirectoryExists(cur_path + "/" + max_dir_name)) {
     // Directories on this level fully created; check ./
-    PosixCheckDirStructure(cur_path + "/" + max_dir_name, mode, depth + 1);
-    return;
+    return PosixCheckDirStructure(cur_path + "/" + max_dir_name, mode,
+                                  depth + 1);
   }
   // Directories in this level not yet fully created...
   for (unsigned i = 0; i < kDirsPerLevel; i++) {
     // Go through directories 0^kDigitsPerDirLevel to f^kDigitsPerDirLevel
     const std::string this_path = cur_path + "/" + DirLevelName(i);
-    PosixMkdir(this_path, mode);
+    int error = PosixMkdir(this_path, mode);
     // Once directory created: Prepare substructures
-    PosixCheckDirStructure(this_path, mode, depth + 1);
+    if (error == 0)
+      error = PosixCheckDirStructure(this_path, mode, depth + 1);
+    if (error != 0)
+      return error;
   }
+  return 0;
 }
 
 /**
@@ -90,10 +103,22 @@ static void *PosixDataDirInitMainWorker(void *data) {
        i += thread_context->thread_total) {
     const std::string this_path = std::string(thread_context->data) + "/"
                                   + DirLevelName(i);
-    PosixMkdir(this_path, thread_context->mode);
-    PosixCheckDirStructure(this_path, thread_context->mode, 2);
+    int error = PosixMkdir(this_path, thread_context->mode);
+    if (error == 0)
+      error = PosixCheckDirStructure(this_path, thread_context->mode, 2);
+    if (error != 0) {
+      thread_context->error = error;
+      break;
+    }
   }
   return NULL;
+}
+
+static bool ReportDataDirError(const char *data, int error) {
+  LogCvmfs(kLogCvmfs, kLogStderr,
+           "Failed to create data directory structure in '%s' (%s)", data,
+           strerror(error));
+  return false;
 }
 
 /**
@@ -101,15 +126,15 @@ static void *PosixDataDirInitMainWorker(void *data) {
  * Will use posix_ctx->num_threads in parallel for the task.
  * For posix_ctx->num_threads <= 1 there is a fallback to a sequential version.
  */
-void InitializeDataDirectory(struct fs_traversal_context *ctx) {
+bool InitializeDataDirectory(struct fs_traversal_context *ctx) {
   struct fs_traversal_posix_context
       *posix_ctx = reinterpret_cast<struct fs_traversal_posix_context *>(
           ctx->ctx);
   const mode_t mode = 0700;
-  const bool res = MkdirDeep(ctx->data, mode);
-  assert(res);
+  if (!MkdirDeep(ctx->data, mode))
+    return ReportDataDirError(ctx->data, errno);
   if (kDirLevels == 0)
-    return;
+    return true;
 
   // More threads than top level directories do not help
   const unsigned thread_total = std::min(
@@ -121,8 +146,8 @@ void InitializeDataDirectory(struct fs_traversal_context *ctx) {
   if (thread_total <= 1
       || DirectoryExists(std::string(ctx->data) + "/"
                          + DirLevelName(kDirsPerLevel - 1))) {
-    PosixCheckDirStructure(ctx->data, mode, 1);
-    return;
+    const int error = PosixCheckDirStructure(ctx->data, mode, 1);
+    return (error == 0) || ReportDataDirError(ctx->data, error);
   }
 
   struct posix_dir_init_thread
@@ -135,13 +160,18 @@ void InitializeDataDirectory(struct fs_traversal_context *ctx) {
     thread_contexts[i].mode = mode;
     thread_contexts[i].thread_total = thread_total;
     thread_contexts[i].thread_num = i;
+    thread_contexts[i].error = 0;
     const int retval = pthread_create(&workers[i], NULL, PosixDataDirInitMainWorker,
                                 &thread_contexts[i]);
     assert(retval == 0);
   }
+  int error = 0;
   for (unsigned i = 0; i < thread_total; i++) {
     pthread_join(workers[i], NULL);
+    if (error == 0)
+      error = thread_contexts[i].error;
   }
   free(workers);
   free(thread_contexts);
+  return (error == 0) || ReportDataDirError(ctx->data, error);
 }

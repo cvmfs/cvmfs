@@ -747,7 +747,8 @@ struct fs_traversal_context *posix_initialize(const char *repo,
   }
 
   // Initializes Data Directory, Garbage Collection and Warning file
-  InitialFsOperations(result);
+  if (!InitialFsOperations(result))
+    return NULL;
   return result;
 }
 
