@@ -34,6 +34,20 @@ verify_empty() {
   return 0
 }
 
+get_field() {
+  grep "^$1=" | cut -d= -f2
+}
+
+verify_compressed() {
+  local file=$1
+  local checksum=$2
+  local expected=$(cvmfs_swissknife zpipe < $file | sha1sum | cut -d' ' -f1)
+  if [ x"$checksum" != x"$expected" ]; then
+    echo "Wrong checksum for $file: $checksum, expected $expected"
+    return 1
+  fi
+}
+
 cvmfs_run_test() {
   logfile=$1
 
@@ -145,6 +159,43 @@ cvmfs_run_test() {
   echo "checksum is $shake_checksum"
   if [ x"$shake_checksum" != "x5881092dd818bf5cf8a3ddb793fbcba74097d5c5-shake128" ]; then
     return 40
+  fi
+
+  #################################################################
+  echo "Test compressed checksums of larger files"
+  seq 1 2000000 > numbers
+  # How much output is left at the end of the input depends on the size
+  local size
+  for size in $(seq 600000 10000 800000); do
+    head -c $size numbers > large
+    verify_compressed large "$(cvmfs_swissknife graft -i large -Z zlib | get_field checksum)" || return 41
+  done
+
+  echo "Test the compressed checksums of chunks"
+  head -c 2500000 numbers > chunked
+  output=$(cvmfs_swissknife graft -i chunked -Z zlib -c 1 -b)
+  echo "$output"
+  if [ x"$(echo "$output" | get_field chunk_offsets)" != "x0,1048576,2097152" ]; then
+    return 42
+  fi
+  verify_compressed chunked "$(echo "$output" | get_field checksum)" || return 43
+  split -b 1048576 chunked chunk_
+  local chunk
+  local idx=1
+  for chunk in chunk_aa chunk_ab chunk_ac; do
+    verify_compressed $chunk \
+      "$(echo "$output" | get_field chunk_checksums | cut -d, -f$idx)" || return 44
+    idx=$((idx+1))
+  done
+
+  echo "Test a pipe that is slower than the reader"
+  output=$( (head -c 5000 large; sleep 1; tail -c +5001 large) | cvmfs_swissknife graft -i -)
+  echo "$output"
+  if [ x"$(echo "$output" | get_field size)" != "x800000" ]; then
+    return 45
+  fi
+  if [ x"$(echo "$output" | get_field checksum)" != x"$(sha1sum < large | cut -d' ' -f1)" ]; then
+    return 46
   fi
 
   return 0
