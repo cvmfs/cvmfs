@@ -545,10 +545,23 @@ void WritableCatalogManager::AddDirectory(const DirectoryEntryBase &entry,
 void WritableCatalogManager::AddFile(const DirectoryEntry &entry,
                                      const XattrList &xattrs,
                                      const std::string &parent_directory) {
+  SyncLock();
+  AddFileLocked(entry, xattrs, parent_directory);
+  SyncUnlock();
+}
+
+
+/**
+ * Implements AddFile(), assumes that the caller holds the sync lock.
+ * @return the catalog to which the file was added
+ */
+WritableCatalog *WritableCatalogManager::AddFileLocked(
+    const DirectoryEntry &entry,
+    const XattrList &xattrs,
+    const std::string &parent_directory) {
   const string parent_path = MakeRelativePath(parent_directory);
   const string file_path = entry.GetFullPath(parent_path);
 
-  SyncLock();
   WritableCatalog *catalog;
   if (!FindCatalog(parent_path, &catalog)) {
     PANIC(kLogStderr, "catalog for file '%s' cannot be found",
@@ -574,7 +587,7 @@ void WritableCatalogManager::AddFile(const DirectoryEntry &entry,
   }
 
   catalog->AddEntry(entry, xattrs, file_path, parent_path);
-  SyncUnlock();
+  return catalog;
 }
 
 
@@ -587,18 +600,14 @@ void WritableCatalogManager::AddChunkedFile(const DirectoryEntryBase &entry,
   DirectoryEntry full_entry(entry);
   full_entry.set_is_chunked_file(true);
 
-  AddFile(full_entry, xattrs, parent_directory);
-
   const string parent_path = MakeRelativePath(parent_directory);
   const string file_path = entry.GetFullPath(parent_path);
 
+  // The entry and its chunks have to be added under the same lock.  Otherwise
+  // a concurrent CreateNestedCatalog() can find a chunked file without chunks.
   SyncLock();
-  WritableCatalog *catalog;
-  if (!FindCatalog(parent_path, &catalog)) {
-    PANIC(kLogStderr, "catalog for file '%s' cannot be found",
-          file_path.c_str());
-  }
-
+  WritableCatalog *catalog = AddFileLocked(full_entry, xattrs,
+                                           parent_directory);
   for (unsigned i = 0; i < file_chunks.size(); ++i) {
     catalog->AddFileChunk(file_path, *file_chunks.AtPtr(i));
   }

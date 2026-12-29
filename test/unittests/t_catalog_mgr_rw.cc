@@ -3,12 +3,16 @@
  */
 
 #include <gtest/gtest.h>
+#include <pthread.h>
 
 #include "catalog_mgr_rw.h"
 #include "catalog_test_tools.h"
 #include "network/download.h"
 #include "statistics.h"
+#include "testutil.h"
 #include "upload.h"
+#include "util/atomic.h"
+#include "util/string.h"
 
 using namespace std;  // NOLINT
 
@@ -86,6 +90,68 @@ class T_CatalogMgrRw : public ::testing::Test {
 
   virtual void TearDown() { }
 };
+
+static const unsigned kNumAddThreads = 4;
+static const unsigned kNumFilesPerThread = 50;
+
+struct AddChunkedFilesCtx {
+  WritableCatalogManager *catalog_mgr;
+  unsigned first_file;
+  atomic_int32 *num_done;
+};
+
+static void *MainAddChunkedFiles(void *data) {
+  AddChunkedFilesCtx *ctx = static_cast<AddChunkedFilesCtx *>(data);
+  const shash::Any hash = shash::MkFromHexPtr(shash::HexPtr(g_hashes[0]));
+  FileChunkList chunks;
+  chunks.PushBack(FileChunk(hash, 0, g_file_size / 2));
+  chunks.PushBack(FileChunk(hash, g_file_size / 2, g_file_size / 2));
+  for (unsigned i = 0; i < kNumFilesPerThread; ++i) {
+    const DirectoryEntry dirent = DirectoryEntryTestFactory::RegularFile(
+        "chunked" + StringifyInt(ctx->first_file + i), g_file_size, hash);
+    ctx->catalog_mgr->AddChunkedFile(dirent, XattrList(), "dir", chunks);
+  }
+  atomic_inc32(ctx->num_done);
+  return NULL;
+}
+
+
+// A chunked file must never be visible without its chunks when its directory
+// is concurrently moved to a nested catalog.
+TEST_F(T_CatalogMgrRw, AddChunkedFileWhilePartitioning) {
+  CatalogTestTool tester("add_chunked_file_while_partitioning");
+  EXPECT_TRUE(tester.Init());
+
+  DirSpec spec = MakeBaseSpec();
+  EXPECT_TRUE(tester.ApplyAtRootHash(tester.manifest()->catalog_hash(), spec));
+  WritableCatalogManager *catalog_mgr = tester.catalog_mgr();
+
+  atomic_int32 num_done;
+  atomic_init32(&num_done);
+  pthread_t threads[kNumAddThreads];
+  AddChunkedFilesCtx ctxs[kNumAddThreads];
+  for (unsigned i = 0; i < kNumAddThreads; ++i) {
+    ctxs[i].catalog_mgr = catalog_mgr;
+    ctxs[i].first_file = i * kNumFilesPerThread;
+    ctxs[i].num_done = &num_done;
+    ASSERT_EQ(0, pthread_create(&threads[i], NULL, MainAddChunkedFiles,
+                                &ctxs[i]));
+  }
+  while (atomic_read32(&num_done) < static_cast<int>(kNumAddThreads)) {
+    catalog_mgr->CreateNestedCatalog("dir");
+    catalog_mgr->RemoveNestedCatalog("dir");
+  }
+  for (unsigned i = 0; i < kNumAddThreads; ++i)
+    ASSERT_EQ(0, pthread_join(threads[i], NULL));
+  catalog_mgr->CreateNestedCatalog("dir");
+
+  for (unsigned i = 0; i < kNumAddThreads * kNumFilesPerThread; ++i) {
+    FileChunkList chunks;
+    EXPECT_TRUE(catalog_mgr->ListFileChunks(
+        PathString("/dir/chunked" + StringifyInt(i)), shash::kSha1, &chunks));
+    EXPECT_EQ(2U, chunks.size());
+  }
+}
 
 
 TEST_F(T_CatalogMgrRw, CloneTreeFailSlow) {

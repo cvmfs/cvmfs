@@ -198,6 +198,9 @@ class WritableCatalogManager : public SimpleCatalogManager {
   bool FindCatalog(const std::string &path,
                    WritableCatalog **result,
                    DirectoryEntry *dirent = NULL);
+  WritableCatalog *AddFileLocked(const DirectoryEntry &entry,
+                                 const XattrList &xattrs,
+                                 const std::string &parent_directory);
   void DoBalance();
   void FixWeight(WritableCatalog *catalog);
 
