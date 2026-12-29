@@ -24,6 +24,8 @@ publish::Publisher *GetTestPublisher() {
                                                            + "/union");
   settings.GetKeychain()->SetKeychainDir(keys_dir);
   settings.SetUrl("file://" + srv_dir);
+  settings.SetDownloadBackoffInitMs(1);
+  settings.SetDownloadBackoffMaxMs(2);
   settings.GetTransaction()->SetLayoutRevision(
       publish::Publisher::kRequiredLayoutRevision);
 

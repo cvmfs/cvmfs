@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -272,12 +273,65 @@ bool SettingsKeychain::HasGatewayKey() const {
 //------------------------------------------------------------------------------
 
 
+namespace {
+
+bool ParseUnsignedOption(const std::string &value,
+                         unsigned *out,
+                         unsigned scale = 1) {
+  if (value.empty())
+    return false;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] < '0' || value[i] > '9')
+      return false;
+  }
+  const uint64_t parsed = String2Uint64(value);
+  if (scale > 0 && parsed > std::numeric_limits<unsigned>::max() / scale)
+    return false;
+  *out = static_cast<unsigned>(parsed * scale);
+  return true;
+}
+
+template<class SettingsT>
+void ApplyDownloadOptions(const OptionsManager &options_mgr,
+                          SettingsT *settings) {
+  std::string arg;
+  unsigned val = 0;
+  if (options_mgr.GetValue("CVMFS_TIMEOUT", &arg)
+      && ParseUnsignedOption(arg, &val)) {
+    settings->SetDownloadTimeout(val);
+  }
+  if (options_mgr.GetValue("CVMFS_MAX_RETRIES", &arg)
+      && ParseUnsignedOption(arg, &val)) {
+    settings->SetDownloadRetries(val);
+  }
+  if (options_mgr.GetValue("CVMFS_BACKOFF_INIT", &arg)
+      && ParseUnsignedOption(arg, &val, 1000)) {
+    settings->SetDownloadBackoffInitMs(val);
+  }
+  if (options_mgr.GetValue("CVMFS_BACKOFF_MAX", &arg)
+      && ParseUnsignedOption(arg, &val, 1000)) {
+    settings->SetDownloadBackoffMaxMs(val);
+  }
+}
+
+}  // namespace
+
+const unsigned SettingsRepository::kDefaultDownloadTimeout = 60;
+const unsigned SettingsRepository::kDefaultDownloadRetries = 3;
+const unsigned SettingsRepository::kDefaultDownloadBackoffInitMs = 2000;
+const unsigned SettingsRepository::kDefaultDownloadBackoffMaxMs = 5000;
+
+
 SettingsRepository::SettingsRepository(
     const SettingsPublisher &settings_publisher)
     : fqrn_(settings_publisher.fqrn())
     , url_(settings_publisher.url())
     , proxy_(settings_publisher.proxy())
     , tmp_dir_(settings_publisher.transaction().spool_area().tmp_dir())
+    , download_timeout_(settings_publisher.download_timeout())
+    , download_retries_(settings_publisher.download_retries())
+    , download_backoff_init_ms_(settings_publisher.download_backoff_init_ms())
+    , download_backoff_max_ms_(settings_publisher.download_backoff_max_ms())
     , keychain_(settings_publisher.fqrn()) {
   keychain_.SetKeychainDir(settings_publisher.keychain().keychain_dir());
 }
@@ -286,6 +340,10 @@ SettingsRepository::SettingsRepository(
 SettingsRepository::SettingsRepository(const SettingsReplica &settings_replica)
     : fqrn_(settings_replica.fqrn())
     , url_(settings_replica.url())
+    , download_timeout_(kDefaultDownloadTimeout)
+    , download_retries_(kDefaultDownloadRetries)
+    , download_backoff_init_ms_(kDefaultDownloadBackoffInitMs)
+    , download_backoff_max_ms_(kDefaultDownloadBackoffMaxMs)
     , keychain_(settings_replica.fqrn()) { }
 
 
@@ -308,6 +366,26 @@ void SettingsRepository::SetCertBundle(const std::string &cert_bundle) {
 }
 
 
+void SettingsRepository::SetDownloadTimeout(unsigned timeout_sec) {
+  download_timeout_ = timeout_sec;
+}
+
+
+void SettingsRepository::SetDownloadRetries(unsigned max_retries) {
+  download_retries_ = max_retries;
+}
+
+
+void SettingsRepository::SetDownloadBackoffInitMs(unsigned backoff_init_ms) {
+  download_backoff_init_ms_ = backoff_init_ms;
+}
+
+
+void SettingsRepository::SetDownloadBackoffMaxMs(unsigned backoff_max_ms) {
+  download_backoff_max_ms_ = backoff_max_ms;
+}
+
+
 //------------------------------------------------------------------------------
 
 
@@ -324,6 +402,10 @@ SettingsPublisher::SettingsPublisher(
     , whitelist_validity_days_(kDefaultWhitelistValidity)
     , is_silent_(false)
     , is_managed_(false)
+    , download_timeout_(settings_repository.download_timeout())
+    , download_retries_(settings_repository.download_retries())
+    , download_backoff_init_ms_(settings_repository.download_backoff_init_ms())
+    , download_backoff_max_ms_(settings_repository.download_backoff_max_ms())
     , storage_(fqrn_())
     , transaction_(fqrn_())
     , keychain_(fqrn_()) {
@@ -338,6 +420,26 @@ void SettingsPublisher::SetUrl(const std::string &url) {
 
 
 void SettingsPublisher::SetProxy(const std::string &proxy) { proxy_ = proxy; }
+
+
+void SettingsPublisher::SetDownloadTimeout(unsigned timeout_sec) {
+  download_timeout_ = timeout_sec;
+}
+
+
+void SettingsPublisher::SetDownloadRetries(unsigned max_retries) {
+  download_retries_ = max_retries;
+}
+
+
+void SettingsPublisher::SetDownloadBackoffInitMs(unsigned backoff_init_ms) {
+  download_backoff_init_ms_ = backoff_init_ms;
+}
+
+
+void SettingsPublisher::SetDownloadBackoffMaxMs(unsigned backoff_max_ms) {
+  download_backoff_max_ms_ = backoff_max_ms;
+}
 
 
 void SettingsPublisher::SetOwner(const std::string &user_name) {
@@ -463,6 +565,7 @@ SettingsRepository SettingsBuilder::CreateSettingsRepository(
     settings.SetTmpDir(arg + "/tmp");
   if (options_mgr_->GetValue("X509_CERT_BUNDLE", &arg))
     settings.SetCertBundle(arg);
+  ApplyDownloadOptions(*options_mgr_, &settings);
 
   return settings;
 }
@@ -531,6 +634,7 @@ void SettingsBuilder::ApplyOptionsFromServerPath(
   if (options_mgr_.GetValue("CVMFS_KEYS_DIR", &arg)) {
     settings_publisher->GetKeychain()->SetKeychainDir(arg);
   }
+  ApplyDownloadOptions(options_mgr_, settings_publisher);
   if (options_mgr_.GetValue("CVMFS_COMPRESSION_ALGORITHM", &arg)) {
     settings_publisher->GetTransaction()->SetCompressionAlgorithm(arg);
   }

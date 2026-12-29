@@ -21,6 +21,7 @@
 #include "network/sink.h"
 #include "network/sink_mem.h"
 #include "network/sink_file.h"
+#include "server_tool.h"
 #include "statistics.h"
 #include "util/file_guard.h"
 #include "util/posix.h"
@@ -500,6 +501,74 @@ TEST_F(T_Download, RemoteFileNoRetryInternalServerError) {
   download_mgr.Fetch(&info);
   EXPECT_EQ(kFailHostHttp, info.error_code());
   EXPECT_EQ(1, state.num_requests);
+}
+
+TEST_F(T_Download, ServerToolRetryEnvOverrides) {
+  struct EnvGuard {
+    const char *name;
+    bool had_old;
+    std::string old_val;
+    explicit EnvGuard(const char *n) : name(n), had_old(false) {
+      if (const char *v = getenv(n)) {
+        had_old = true;
+        old_val = v;
+      }
+    }
+    ~EnvGuard() {
+      if (had_old) {
+        setenv(name, old_val.c_str(), 1);
+      } else {
+        unsetenv(name);
+      }
+    }
+  };
+
+  EnvGuard g_retries("CVMFS_MAX_RETRIES");
+  EnvGuard g_init("CVMFS_BACKOFF_INIT");
+  EnvGuard g_max("CVMFS_BACKOFF_MAX");
+  EnvGuard g_timeout("CVMFS_TIMEOUT");
+
+  setenv("CVMFS_TIMEOUT", "10", 1);
+  setenv("CVMFS_BACKOFF_INIT", "0", 1);
+  setenv("CVMFS_BACKOFF_MAX", "0", 1);
+
+  {
+    setenv("CVMFS_MAX_RETRIES", "2", 1);
+    FlakyServerState state(503, 2);
+    MockHTTPServer server(8086);
+    server.SetResponseCallback(FlakyServerHandler, &state);
+    ASSERT_TRUE(server.Start());
+
+    ServerTool tool;
+    ASSERT_TRUE(tool.InitDownloadManager(false, ""));
+    string url = "http://127.0.0.1:8086/foo";
+    cvmfs::MemSink memsink;
+    JobInfo info(&url, false /* compressed */, false /* probe hosts */, NULL,
+                 &memsink);
+    tool.download_manager()->Fetch(&info);
+    EXPECT_EQ(kFailOk, info.error_code());
+    EXPECT_EQ(3, state.num_requests);
+    EXPECT_EQ(2U, info.num_retries());
+  }
+
+  {
+    setenv("CVMFS_MAX_RETRIES", "0", 1);
+    FlakyServerState state(503, 1);
+    MockHTTPServer server(8087);
+    server.SetResponseCallback(FlakyServerHandler, &state);
+    ASSERT_TRUE(server.Start());
+
+    ServerTool tool;
+    ASSERT_TRUE(tool.InitDownloadManager(false, ""));
+    string url = "http://127.0.0.1:8087/foo";
+    cvmfs::MemSink memsink;
+    JobInfo info(&url, false /* compressed */, false /* probe hosts */, NULL,
+                 &memsink);
+    tool.download_manager()->Fetch(&info);
+    EXPECT_EQ(kFailHostConnection, info.error_code());
+    EXPECT_EQ(1, state.num_requests);
+    EXPECT_EQ(0U, info.num_retries());
+  }
 }
 
 TEST_F(T_Download, NoFailover404Host) {

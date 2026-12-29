@@ -84,6 +84,11 @@ Repository::Repository(const SettingsRepository &settings, const bool exists)
   }
   download_mgr_ = new download::DownloadManager(
       16, perf::StatisticsTemplate("download", statistics_));
+  download_mgr_->SetTimeout(settings.download_timeout(),
+                            settings.download_timeout());
+  download_mgr_->SetRetryParameters(settings.download_retries(),
+                                    settings.download_backoff_init_ms(),
+                                    settings.download_backoff_max_ms());
   download_mgr_->UseSystemCertificatePath();
 
   if (settings.proxy() != "") {
