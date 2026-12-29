@@ -77,6 +77,8 @@ shash::Suffix SqlReflog::ToSuffix(const ReferenceType type) {
       return shash::kSuffixHistory;
     case kRefMetainfo:
       return shash::kSuffixMetainfo;
+    case kRefConfigObject:
+      return shash::kSuffixConfigObject;
     default:
       assert(false && "unknown reference type");
   }

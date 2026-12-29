@@ -497,7 +497,8 @@ CommitProcessor::Result CommitProcessor::Process(
       new_manifest_path, params.stratum0, params.spooler_configuration,
       temp_dir, certificate, private_key, repo_name, "", "",
       "/var/spool/cvmfs/" + repo_name + "/reflog.chksum", params.proxy,
-      params.garbage_collection, false, false, reflog_catalogs);
+      params.garbage_collection, false, false, reflog_catalogs,
+      params.generate_config_object);
   switch (res) {
     case SigningTool::kReflogChecksumMissing:
       LogCvmfs(kLogReceiver, kLogSyslogErr,

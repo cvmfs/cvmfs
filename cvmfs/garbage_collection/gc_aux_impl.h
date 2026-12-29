@@ -32,6 +32,7 @@ bool GarbageCollectorAux<CatalogTraversalT, HashFilterT>::CollectOlderThan(
   aux_types.push_back(SqlReflog::kRefCertificate);
   aux_types.push_back(SqlReflog::kRefHistory);
   aux_types.push_back(SqlReflog::kRefMetainfo);
+  aux_types.push_back(SqlReflog::kRefConfigObject);
   for (unsigned i = 0; i < aux_types.size(); ++i) {
     std::vector<shash::Any> hashes;
     bool retval = config_.reflog->ListOlderThan(aux_types[i], timestamp,
@@ -77,6 +78,8 @@ std::string GarbageCollectorAux<CatalogTraversalT, HashFilterT>::PrintAuxType(
       return "tag database";
     case SqlReflog::kRefMetainfo:
       return "repository meta information";
+    case SqlReflog::kRefConfigObject:
+      return "config object";
   }
   // Never here
   return "UNKNOWN";

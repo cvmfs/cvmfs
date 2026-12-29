@@ -159,10 +159,15 @@ Manifest *Manifest::Load(const map<char, string> &content) {
     reflog_hash = MkFromHexPtr(shash::HexPtr(iter->second));
   }
 
-  return new Manifest(catalog_hash, catalog_size, root_path, ttl, revision,
-                      micro_catalog_hash, repository_name, certificate, history,
-                      publish_timestamp, garbage_collectable,
-                      has_alt_catalog_path, meta_info, reflog_hash);
+  Manifest *manifest = new Manifest(
+      catalog_hash, catalog_size, root_path, ttl, revision, micro_catalog_hash,
+      repository_name, certificate, history, publish_timestamp,
+      garbage_collectable, has_alt_catalog_path, meta_info, reflog_hash);
+  if ((iter = content.find('F')) != content.end()) {
+    manifest->set_config_object(MkFromHexPtr(shash::HexPtr(iter->second),
+                                             shash::kSuffixConfigObject));
+  }
+  return manifest;
 }
 
 
@@ -205,6 +210,8 @@ string Manifest::ExportString() const {
   if (!reflog_hash_.IsNull()) {
     manifest += "Y" + reflog_hash_.ToString() + "\n";
   }
+  if (!config_object_.IsNull())
+    manifest += "F" + config_object_.ToString() + "\n";
   // Reserved: Z -> for identification of channel tips
 
   return manifest;

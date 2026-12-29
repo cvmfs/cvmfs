@@ -1,0 +1,134 @@
+#!/bin/bash
+cvmfs_test_name="Config object of a config repository"
+cvmfs_test_autofs_on_startup=false
+cvmfs_test_suites="quick"
+
+# With CVMFS_GENERATE_CONFIG_OBJECT=true (mkfs -C, config-object -e),
+# publishing puts the etc/cvmfs tree into one object referenced by the
+# manifest's 'F' field.  The object must follow the published tree, survive
+# check and replication, and be garbage collected once its revision is gone.
+
+CVMFS_TEST_694_REPLICA_NAME=""
+
+cleanup() {
+  if [ -n "$CVMFS_TEST_694_REPLICA_NAME" ]; then
+    sudo cvmfs_server rmfs -f $CVMFS_TEST_694_REPLICA_NAME
+  fi
+}
+
+object_exists() {
+  local hash=$1
+  curl -sfI "$(get_object_url $CVMFS_TEST_REPO $hash)" > /dev/null
+}
+
+decompress_object() {
+  local hash=$1
+  curl -sf "$(get_object_url $CVMFS_TEST_REPO ${hash}F)" \
+    | cvmfs_swissknife zpipe -d
+}
+
+cvmfs_run_test() {
+  logfile=$1
+  local repo_dir=/cvmfs/$CVMFS_TEST_REPO
+  local scratch_dir=$(pwd)
+
+  echo "*** create a fresh garbage-collectable config repository"
+  create_empty_repo $CVMFS_TEST_REPO $CVMFS_TEST_USER NO -z -g -C || return 1
+  grep -q "^CVMFS_GENERATE_CONFIG_OBJECT=true$" \
+    /etc/cvmfs/repositories.d/$CVMFS_TEST_REPO/server.conf || return 2
+  [ -n "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 3
+
+  echo "*** publish an etc/cvmfs tree"
+  start_transaction $CVMFS_TEST_REPO || return 11
+  mkdir -p $repo_dir/etc/cvmfs/domain.d $repo_dir/etc/cvmfs/keys/test.org
+  echo "CVMFS_TEST_694=default" > $repo_dir/etc/cvmfs/default.conf
+  echo "CVMFS_SERVER_URL=http://s1/@fqrn@" \
+    > $repo_dir/etc/cvmfs/domain.d/test.org.conf
+  cat /etc/cvmfs/keys/$CVMFS_TEST_REPO.pub \
+    > $repo_dir/etc/cvmfs/keys/test.org/test.org.pub
+  ln -s test.org $repo_dir/etc/cvmfs/keys/alias.org
+  echo "outside of etc/cvmfs" > $repo_dir/README
+  publish_repo $CVMFS_TEST_REPO || return 12
+
+  local object1=$(get_manifest_field $CVMFS_TEST_REPO F)
+  echo "*** config object: $object1"
+  [ -n "$object1" ] || return 13
+  object_exists ${object1}F || return 14
+  decompress_object $object1 > object1 || return 15
+  head -c 16 object1 | grep -q "^CVMFSCFGOBJECT1$" || return 16
+  grep -q "CVMFS_TEST_694=default" object1 || return 17
+  grep -q "etc/cvmfs/domain.d/test.org.conf" object1 || return 18
+  grep -q "BEGIN PUBLIC KEY" object1 || return 19
+  grep -q "etc/cvmfs/keys/alias.org" object1 || return 20
+  grep -q "outside of etc/cvmfs" object1 && return 21
+  grep -q "$(get_current_root_catalog $CVMFS_TEST_REPO)" object1 || return 22
+  check_repository $CVMFS_TEST_REPO -i || return 23
+
+  echo "*** a change to etc/cvmfs creates a new config object"
+  start_transaction $CVMFS_TEST_REPO || return 30
+  echo "CVMFS_TEST_694=changed" > $repo_dir/etc/cvmfs/default.conf
+  publish_repo $CVMFS_TEST_REPO || return 31
+  local object2=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object2" ] && [ "$object2" != "$object1" ] || return 32
+  decompress_object $object2 | grep -q "CVMFS_TEST_694=changed" || return 33
+
+  echo "*** files that cannot be included leave the manifest without one"
+  start_transaction $CVMFS_TEST_REPO || return 40
+  head -c $((2 * 1024 * 1024)) /dev/urandom > $repo_dir/etc/cvmfs/too-large
+  publish_repo $CVMFS_TEST_REPO > publish.log 2>&1 || return 41
+  grep -q "not creating a config object" publish.log || return 42
+  [ -z "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 43
+  start_transaction $CVMFS_TEST_REPO || return 44
+  rm -f $repo_dir/etc/cvmfs/too-large
+  publish_repo $CVMFS_TEST_REPO || return 45
+  local object3=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object3" ] || return 46
+
+  echo "*** config-object -d drops the config object without a publish"
+  local root_catalog=$(get_current_root_catalog $CVMFS_TEST_REPO)
+  sudo cvmfs_server config-object -d $CVMFS_TEST_REPO || return 50
+  [ -z "$(get_manifest_field $CVMFS_TEST_REPO F)" ] || return 51
+  [ "$(get_current_root_catalog $CVMFS_TEST_REPO)" = "$root_catalog" ] \
+    || return 52
+  echo "*** rebuilding needs the option"
+  cvmfs_server config-object $CVMFS_TEST_REPO && return 53
+
+  echo "*** config-object -e rebuilds the same object for the same catalog"
+  sudo cvmfs_server config-object -e $CVMFS_TEST_REPO || return 54
+  local object4=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ "$object4" = "$object3" ] || return 55
+  start_transaction $CVMFS_TEST_REPO || return 56
+  publish_repo $CVMFS_TEST_REPO || return 57
+  object4=$(get_manifest_field $CVMFS_TEST_REPO F)
+  [ -n "$object4" ] && [ "$object4" != "$object3" ] || return 58
+  cvmfs_server config-object $CVMFS_TEST_REPO || return 59
+  [ "$(get_manifest_field $CVMFS_TEST_REPO F)" = "$object4" ] || return 60
+  check_repository $CVMFS_TEST_REPO -i || return 61
+
+  echo "*** replicate the repository"
+  trap cleanup EXIT HUP INT TERM
+  local replica_name="$(get_stratum1_name $CVMFS_TEST_REPO)"
+  CVMFS_TEST_694_REPLICA_NAME=$replica_name
+  create_stratum1 $replica_name $CVMFS_TEST_USER \
+    $(get_repo_url $CVMFS_TEST_REPO) \
+    /etc/cvmfs/keys/${CVMFS_TEST_REPO}.pub || return 70
+  sudo cvmfs_server snapshot $replica_name || return 71
+  local replica_object
+  replica_object=$(get_manifest_field $replica_name F)
+  [ "$replica_object" = "$object4" ] || return 72
+  curl -sfI "$(get_object_url $replica_name ${object4}F)" > /dev/null \
+    || return 73
+  check_repository $replica_name -i || return 74
+  sudo cvmfs_server rmfs -f $replica_name || return 75
+  CVMFS_TEST_694_REPLICA_NAME=""
+
+  echo "*** garbage collection removes the config objects of deleted revisions"
+  cvmfs_server gc -r0 -f $CVMFS_TEST_REPO || return 80
+  object_exists ${object1}F && return 81
+  object_exists ${object2}F && return 82
+  object_exists ${object3}F && return 83
+  object_exists ${object4}F || return 84
+  check_repository $CVMFS_TEST_REPO -i || return 85
+
+  return 0
+}
