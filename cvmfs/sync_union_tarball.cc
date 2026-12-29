@@ -128,9 +128,8 @@ bool SyncUnionTarball::Initialize() {
  * It may be needed to add a catalog as a root of the archive.
  * A possible way to do it is by creating an virtual `.cvmfscatalog` file and
  * push it into the usual pipeline.
- * This operation must be done only once, and it seems like a good idea to do
- * it at the first iteration of the loop, hence this logic is managed by the
- * `first_iteration` boolean flag.
+ * This is done before the first entry is read, so that everything goes directly
+ * into this catalog.
  */
 void SyncUnionTarball::Traverse() {
   assert(this->IsInitialized());
@@ -166,6 +165,15 @@ void SyncUnionTarball::Traverse() {
   if (entry_ == NULL)
     entry_ = archive_entry_new();
   struct archive_entry *entry = entry_;
+
+  if (create_catalog_on_root_ && (base_directory_ != "/")) {
+    CreateDirectories(base_directory_);
+    const SharedPtr<SyncItem> catalog = SharedPtr<SyncItem>(
+        new SyncItemDummyCatalog(base_directory_, this));
+    ProcessFile(catalog);
+    CreateCatalogAt(base_directory_);
+  }
+
   while (true) {
     // Get the lock, wait if lock is not available yet
     read_archive_signal_->Wait();
@@ -197,13 +205,6 @@ void SyncUnionTarball::Traverse() {
           PANIC(kLogStderr,
                 "The tar end-of-archive marker is missing, the archive is "
                 "probably truncated");
-        }
-        if (create_catalog_on_root_ && (base_directory_ != "/")) {
-          CreateDirectories(base_directory_);  // necessary for empty archives
-          const SharedPtr<SyncItem> catalog = SharedPtr<SyncItem>(
-              new SyncItemDummyCatalog(base_directory_, this));
-          ProcessFile(catalog);
-          to_create_catalog_dirs_.insert(base_directory_);
         }
         for (set<string>::iterator dir = to_create_catalog_dirs_.begin();
              dir != to_create_catalog_dirs_.end();
@@ -308,10 +309,12 @@ void SyncUnionTarball::ProcessArchiveEntry(struct archive_entry *entry) {
       sync_entry->MakePlaceholderDirectory();
     }
     ProcessUnmaterializedDirectory(sync_entry);
-    if (archive_directories_.find(complete_path) != archive_directories_.end()
-        && dirs_[complete_path]->HasCatalogMarker()) {
-      // The nested catalog was already created with the attributes of an
-      // earlier entry for the same directory.  Update them in the end.
+    const std::map<std::string, SharedPtr<SyncItem> >::const_iterator
+        known_dir = dirs_.find(complete_path);
+    if (known_dir != dirs_.end() && known_dir->second->HasCatalogMarker()) {
+      // The nested catalog was already created with other attributes: those of
+      // an earlier entry for the same directory, or the default ones for the
+      // root of the archive.  Update them in the end.
       to_create_catalog_dirs_.insert(complete_path);
     }
     dirs_[complete_path] = sync_entry;

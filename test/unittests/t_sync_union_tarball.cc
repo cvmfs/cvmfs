@@ -212,6 +212,32 @@ TEST_F(T_SyncUnionTarball, LateNestedCatalog) {
             mediator.order);
 }
 
+// The catalog on the base directory is created before all the entries.  If the
+// archive has an entry for its root, the attributes from there are used.
+TEST_F(T_SyncUnionTarball, EarlyRootCatalog) {
+  for (unsigned root_position = 0; root_position <= 2; ++root_position) {
+    SCOPED_TRACE(root_position);
+    std::vector<TarMember> members;
+    if (root_position == 1)
+      members.push_back(TarMember("./", AE_IFDIR, 0700));
+    members.push_back(TarMember("file", AE_IFREG));
+    if (root_position == 2)
+      members.push_back(TarMember("./", AE_IFDIR, 0700));
+    const std::string tar_filename = WriteTarFile(BuildTar(members));
+    OrderSyncMediator mediator;
+    publish::SyncUnionTarball sync_union(&mediator, "", tar_filename, "base",
+                                         -1u, -1u, "",
+                                         true /* create_catalog_on_root */);
+    EXPECT_TRUE(sync_union.Initialize());
+    sync_union.Traverse();
+    const bool has_root = root_position > 0;
+    EXPECT_EQ(std::string("base/.cvmfscatalog [base] base/file ")
+                  + (has_root ? "[base] " : ""),
+              mediator.order);
+    EXPECT_EQ(has_root ? 0700U : 0755U, mediator.last_catalog_mode & 07777);
+  }
+}
+
 // If the directory is repeated after its nested catalog was created, as in
 // archives extended by `tar -r`, the attributes of the last entry are used.
 TEST_F(T_SyncUnionTarball, RepeatedNestedCatalogDirectory) {
