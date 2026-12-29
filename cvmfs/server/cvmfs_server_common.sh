@@ -324,9 +324,11 @@ set_ro_root_hash() {
   local upstream_type=$(get_upstream_type $CVMFS_UPSTREAM_STORAGE)
 
   if [ x"$upstream_type" = xgw ]; then
+      # Without client.local there is no pinned root hash to drop
+      [ -f $client_config ] || return 0
       sed -i -e "s/CVMFS_ROOT_HASH=.*//" $client_config
   else
-      if grep -q ^CVMFS_ROOT_HASH= ${client_config}; then
+      if grep -qs ^CVMFS_ROOT_HASH= ${client_config}; then
           sed -i -e "s/CVMFS_ROOT_HASH=.*/CVMFS_ROOT_HASH=${root_hash}/" $client_config
       else
           echo "CVMFS_ROOT_HASH=${root_hash}" >> $client_config

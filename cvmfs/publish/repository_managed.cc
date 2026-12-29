@@ -382,6 +382,10 @@ void Publisher::ManagedNode::AlterMountpoint(EMountpointAlterations how,
 }
 
 
+// TODO: for gateway repositories, set_ro_root_hash in cvmfs_server_common.sh
+// removes CVMFS_ROOT_HASH from client.local instead of pinning it, so the
+// read-only mount follows the latest revision. This pins it unconditionally,
+// so the two paths disagree.
 void Publisher::ManagedNode::SetRootHash(const shash::Any &hash) {
   const std::string config_path = publisher_->settings_.transaction()
                                       .spool_area()
