@@ -216,6 +216,29 @@ void S3FanoutManager::DetectThrottleIndicator(const std::string &header,
 
 
 /**
+ * Gets the status code out of "HTTP/1.1 200 OK".  As of HTTP/2, there is
+ * neither a minor version nor a reason: "HTTP/2 200".
+ * Returns -1 if there is no valid code.
+ */
+int S3FanoutManager::ParseStatusLine(const string &status_line) {
+  const size_t pos_space = status_line.find(' ');
+  if (pos_space == string::npos)
+    return -1;
+  const size_t pos_code = status_line.find_first_not_of(' ', pos_space);
+  if ((pos_code == string::npos) || (pos_code + 3 > status_line.length()))
+    return -1;
+  int result = 0;
+  for (unsigned i = 0; i < 3; ++i) {
+    const char digit = status_line[pos_code + i];
+    if ((digit < '0') || (digit > '9'))
+      return -1;
+    result = 10 * result + (digit - '0');
+  }
+  return result;
+}
+
+
+/**
  * Called by curl for every HTTP header. Not called for file:// transfers.
  */
 static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
@@ -225,26 +248,23 @@ static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
   JobInfo *info = static_cast<JobInfo *>(info_link);
 
   // Check for http status code errors
-  if (HasPrefix(header_line, "HTTP/1.", false)) {
+  if (HasPrefix(header_line, "HTTP/", false)) {
     if (header_line.length() < 10)
       return 0;
 
-    unsigned i;
-    for (i = 8; (i < header_line.length()) && (header_line[i] == ' '); ++i) {
-    }
-
-    if (header_line[i] == '2') {
+    const int http_status = S3FanoutManager::ParseStatusLine(header_line);
+    if ((http_status / 100) == 2) {
       return num_bytes;
     } else {
       LogCvmfs(kLogS3Fanout, kLogDebug, "http status error code [info %p]: %s",
                info, header_line.c_str());
-      if (header_line.length() < i + 3) {
+      if (http_status < 0) {
         LogCvmfs(kLogS3Fanout, kLogStderr, "S3: invalid HTTP response '%s'",
                  header_line.c_str());
         info->error_code = kFailOther;
         return 0;
       }
-      info->http_error = String2Int64(string(&header_line[i], 3));
+      info->http_error = http_status;
 
       switch (info->http_error) {
         case 429:

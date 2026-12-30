@@ -218,6 +218,7 @@ class S3FanoutManager : SingleCopy {
   };
 
   static void DetectThrottleIndicator(const std::string &header, JobInfo *info);
+  static int ParseStatusLine(const std::string &status_line);
 
   explicit S3FanoutManager(const S3Config &config);
 

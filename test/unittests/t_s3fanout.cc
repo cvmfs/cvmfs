@@ -53,6 +53,19 @@ TEST(T_S3Fanout, DetectThrottleIndicator) {
 }
 
 
+TEST(T_S3Fanout, ParseStatusLine) {
+  using s3fanout::S3FanoutManager;
+  EXPECT_EQ(200, S3FanoutManager::ParseStatusLine("HTTP/1.1 200 OK\r\n"));
+  EXPECT_EQ(404, S3FanoutManager::ParseStatusLine("HTTP/1.0  404\r\n"));
+  EXPECT_EQ(404, S3FanoutManager::ParseStatusLine("HTTP/2 404 \r\n"));
+  EXPECT_EQ(503, S3FanoutManager::ParseStatusLine("HTTP/3 503"));
+  EXPECT_EQ(-1, S3FanoutManager::ParseStatusLine("HTTP/2 20"));
+  EXPECT_EQ(-1, S3FanoutManager::ParseStatusLine("HTTP/2 abc\r\n"));
+  EXPECT_EQ(-1, S3FanoutManager::ParseStatusLine("HTTP/2 "));
+  EXPECT_EQ(-1, S3FanoutManager::ParseStatusLine("HTTP/1.1"));
+}
+
+
 TEST(T_S3Fanout, MkV2CanonicalResource) {
   // The resource must mirror MkUrl().  With DNS buckets the request path is
   // "/" + object_key, so an empty key keeps the trailing slash; in path style
