@@ -306,7 +306,7 @@ class ExternalCacheManager : public CacheManager {
   int Flush(bool do_commit, Transaction *transaction);
 
   pid_t pid_plugin_;
-  FdTable<ReadOnlyHandle> fd_table_;
+  LazyFdTable<ReadOnlyHandle> fd_table_;
   CacheTransport transport_;
   int64_t session_id_;
   uint32_t max_object_size_;

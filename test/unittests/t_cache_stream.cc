@@ -102,3 +102,31 @@ TEST_F(T_StreamingCacheManager, UnknownSize) {
   EXPECT_EQ(0, streaming_cache_->Close(fd));
   EXPECT_EQ(-ENOENT, backing_cache_ref_->Open(labeled_obj));
 }
+
+
+TEST_F(T_StreamingCacheManager, SaveState) {
+  const CacheManager::LabeledObject object(hash_demo_);
+  const int fd_closed = streaming_cache_->Open(object);
+  const int fd = streaming_cache_->Open(object);
+  EXPECT_GE(fd_closed, 0);
+  EXPECT_GE(fd, 0);
+  EXPECT_EQ(0, streaming_cache_->Close(fd_closed));
+
+  void *data = streaming_cache_->SaveState(-1);
+  perf::Statistics new_statistics;
+  streaming_cache_.reset(new StreamingCacheManager(
+      32, PosixCacheManager::Create("cache", true /* alien_cache */),
+      download_mgr_.get(), NULL, 1000, &new_statistics));
+  streaming_cache_->RestoreState(-1, data);
+  streaming_cache_->FreeState(-1, data);
+
+  char buffer[64];
+  EXPECT_EQ(static_cast<int64_t>(demo_.length()),
+            streaming_cache_->Pread(fd, buffer, sizeof(buffer), 0));
+  EXPECT_EQ(demo_, std::string(buffer, demo_.length()));
+  EXPECT_EQ(-EBADF, streaming_cache_->Close(fd_closed));
+  EXPECT_EQ(fd_closed, streaming_cache_->Open(object));
+  EXPECT_EQ(0, streaming_cache_->Close(fd_closed));
+  EXPECT_EQ(0, streaming_cache_->Close(fd));
+  streaming_cache_.reset();
+}
