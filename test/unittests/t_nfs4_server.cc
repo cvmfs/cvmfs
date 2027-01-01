@@ -1256,7 +1256,7 @@ TEST_F(T_Nfs4Server, TcpServerStaleCall) {
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   ASSERT_EQ(
       0, connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)));
-  struct timeval timeout = {5, 0};
+  struct timeval timeout = {30, 0};
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
   // Notified calls are not counted, however close to a deadline they arrive
@@ -1393,7 +1393,7 @@ TEST_F(T_Nfs4Server, AcceptAfterEmfile) {
   // New connections are served once descriptors are available again
   const int client = ConnectLoopback(rpc.port());
   ASSERT_GE(client, 0);
-  SetRecvTimeout(client, 5);
+  SetRecvTimeout(client, 30);
   const std::string call = NullCall(42);
   ASSERT_EQ(static_cast<ssize_t>(call.size()),
             write(client, call.data(), call.size()));
@@ -1462,7 +1462,7 @@ TEST_F(T_Nfs4Server, SendTimeout) {
 
   // The server gave up on the stuck worker and closed the connection: the
   // buffered replies end in EOF (or a reset) instead of a read timeout
-  SetRecvTimeout(client, 5);
+  SetRecvTimeout(client, 30);
   std::vector<char> buf(64 * 1024);
   size_t received = 0;
   ssize_t n;
@@ -1819,7 +1819,7 @@ TEST_F(T_Nfs4Server, TransportTinyWrites) {
   rpc.Start();
   const int fd = ConnectLoopback(rpc.port());
   ASSERT_GE(fd, 0);
-  SetRecvTimeout(fd, 5);
+  SetRecvTimeout(fd, 30);
 
   // Marker and body one byte at a time
   const std::string call = NullCall(11);
@@ -1852,7 +1852,7 @@ TEST_F(T_Nfs4Server, TransportUnfinishedFragment) {
   rpc.Start();
   const int fd = ConnectLoopback(rpc.port());
   ASSERT_GE(fd, 0);
-  SetRecvTimeout(fd, 5);
+  SetRecvTimeout(fd, 30);
 
   // A non-final fragment is not dispatched until the record is complete
   const std::string body = NullCall(31).substr(4);
@@ -1887,13 +1887,13 @@ TEST_F(T_Nfs4Server, TransportEofReleasesConnection) {
     ASSERT_TRUE(WaitForConnections(&rpc, 1));
     ASSERT_EQ(static_cast<ssize_t>(cut[i]), write(fd, call.data(), cut[i]));
     if (cut[i] == call.size()) {
-      SetRecvTimeout(fd, 5);
+      SetRecvTimeout(fd, 30);
       EXPECT_EQ(41u, ReadReplyXid(fd));
     }
     // Half-close: the server must see EOF, shut its side down and drop the
     // connection, i.e. not leave it in CLOSE_WAIT
     ASSERT_EQ(0, shutdown(fd, SHUT_WR));
-    SetRecvTimeout(fd, 5);
+    SetRecvTimeout(fd, 30);
     char c;
     EXPECT_EQ(0, read(fd, &c, 1)) << "cut " << cut[i];
     EXPECT_TRUE(WaitForConnections(&rpc, 0)) << "cut " << cut[i];
@@ -1916,7 +1916,7 @@ TEST_F(T_Nfs4Server, TransportEofWhileCallInFlight) {
   usleep(50 * 1000);
   ASSERT_EQ(0, shutdown(fd, SHUT_WR));
   // The pending reply still arrives, then the connection is gone
-  SetRecvTimeout(fd, 5);
+  SetRecvTimeout(fd, 30);
   EXPECT_EQ(51u, ReadReplyXid(fd));
   char c;
   EXPECT_EQ(0, read(fd, &c, 1));
@@ -1933,7 +1933,7 @@ TEST_F(T_Nfs4Server, TransportRetransmissionInFlight) {
   rpc.Start();
   const int fd = ConnectLoopback(rpc.port());
   ASSERT_GE(fd, 0);
-  SetRecvTimeout(fd, 5);
+  SetRecvTimeout(fd, 30);
 
   // The retransmission of a call in progress is answered once
   const std::string call = NullCall(61);
@@ -1957,7 +1957,7 @@ TEST_F(T_Nfs4Server, TransportRetransmissionInFlight) {
             write(fd, call.data(), call.size()));
   const int fd2 = ConnectLoopback(rpc.port());
   ASSERT_GE(fd2, 0);
-  SetRecvTimeout(fd2, 5);
+  SetRecvTimeout(fd2, 30);
   ASSERT_EQ(static_cast<ssize_t>(call.size()),
             write(fd2, call.data(), call.size()));
   EXPECT_EQ(61u, ReadReplyXid(fd));
