@@ -155,6 +155,9 @@ time_t ParseRelativeTimespan(const std::string &timespan, time_t now) {
   }
 
   // Calendar units: let mktime() normalize the broken-down time.
+  // POSIX does not require localtime_r() to invoke tzset(), whereas mktime()
+  // does. Call tzset() explicitly so both see the same timezone if TZ changed.
+  tzset();
   struct tm broken_time;
   localtime_r(&now, &broken_time);
   if (unit == "month") {
