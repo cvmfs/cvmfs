@@ -174,13 +174,15 @@ Failures Whitelist::VerifyWhitelist() {
       return kFailBadSignaturePkcs7;
     }
 
-    // Check once again the extracted whitelist
-    Reset();
+    // Check once again the extracted whitelist.  Only the signed content
+    // counts but the downloaded buffers are kept, e.g. for replication.
+    fingerprints_.clear();
     LogCvmfs(kLogCvmfs, kLogDebug, "Extracted pkcs#7 whitelist:\n%s",
              string(reinterpret_cast<char *>(extracted_whitelist),
                     extracted_whitelist_size)
                  .c_str());
     retval_wl = ParseWhitelist(extracted_whitelist, extracted_whitelist_size);
+    free(extracted_whitelist);
     if (retval_wl != kFailOk) {
       LogCvmfs(kLogCvmfs, kLogDebug,
                "failed to verify repository certificate against pkcs#7 "
@@ -240,8 +242,7 @@ Failures Whitelist::LoadUrl(const std::string &base_url) {
 
   if (verification_flags_ & kFlagVerifyPkcs7) {
     // Load the separate whitelist pkcs7 structure
-    const string whitelist_pkcs7_url = base_url
-                                       + string("cvmfswhitelist.pkcs7");
+    const string whitelist_pkcs7_url = whitelist_url + string(".pkcs7");
     cvmfs::MemSink pkcs7_memsink;
     download::JobInfo download_whitelist_pkcs7(
         &whitelist_pkcs7_url, false, probe_hosts, NULL, &pkcs7_memsink);
