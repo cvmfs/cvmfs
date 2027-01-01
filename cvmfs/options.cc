@@ -134,7 +134,7 @@ bool SimpleOptionsParser::TryParsePath(const string &config_file) {
     tokens.erase(tokens.begin());
     string value = Trim(JoinStrings(tokens, "="));
     const unsigned value_length = value.length();
-    if (value_length > 2) {
+    if (value_length >= 2) {
       if (((value[0] == '"') && ((value[value_length - 1] == '"')))
           || ((value[0] == '\'') && ((value[value_length - 1] == '\'')))) {
         value = value.substr(1, value_length - 2);
