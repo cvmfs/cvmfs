@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "crypto/hash.h"
+#include "network/http_status.h"
 #include "util/exception.h"
 #include "util/platform.h"
 #include "util/posix.h"
@@ -225,26 +226,23 @@ static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
   JobInfo *info = static_cast<JobInfo *>(info_link);
 
   // Check for http status code errors
-  if (HasPrefix(header_line, "HTTP/1.", false)) {
+  if (HasPrefix(header_line, "HTTP/", false)) {
     if (header_line.length() < 10)
       return 0;
 
-    unsigned i;
-    for (i = 8; (i < header_line.length()) && (header_line[i] == ' '); ++i) {
-    }
-
-    if (header_line[i] == '2') {
+    const int http_status = ParseHttpStatusLine(header_line);
+    if ((http_status / 100) == 2) {
       return num_bytes;
     } else {
       LogCvmfs(kLogS3Fanout, kLogDebug, "http status error code [info %p]: %s",
                info, header_line.c_str());
-      if (header_line.length() < i + 3) {
+      if (http_status < 0) {
         LogCvmfs(kLogS3Fanout, kLogStderr, "S3: invalid HTTP response '%s'",
                  header_line.c_str());
         info->error_code = kFailOther;
         return 0;
       }
-      info->http_error = String2Int64(string(&header_line[i], 3));
+      info->http_error = http_status;
 
       switch (info->http_error) {
         case 429:
@@ -1305,6 +1303,8 @@ bool S3FanoutManager::VerifyAndFinalize(const int curl_error, JobInfo *info) {
     // keep-alive connection); the request body is rewound before retrying.
     case CURLE_PARTIAL_FILE:
     case CURLE_GOT_NOTHING:
+    case CURLE_HTTP2:
+    case CURLE_HTTP2_STREAM:
       info->error_code = kFailHostConnection;
       break;
     case CURLE_ABORTED_BY_CALLBACK:

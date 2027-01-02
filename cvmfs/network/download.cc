@@ -52,6 +52,7 @@
 #include "crypto/hash.h"
 #include "duplex_curl.h"  // IWYU pragma: keep
 #include "interrupt.h"
+#include "network/http_status.h"
 #include "network/sink_mem.h"
 #include "network/sink_path.h"
 #include "sanitizer.h"
@@ -150,19 +151,12 @@ static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
   //          header_line.c_str());
 
   // Check http status codes
-  if (HasPrefix(header_line, "HTTP/1.", false)) {
+  if (HasPrefix(header_line, "HTTP/", false)) {
     if (header_line.length() < 10) {
       return 0;
     }
 
-    unsigned i;
-    for (i = 8; (i < header_line.length()) && (header_line[i] == ' '); ++i) {
-    }
-
-    // Code is initialized to -1
-    if (header_line.length() > i + 2) {
-      info->SetHttpCode(DownloadManager::ParseHttpCode(&header_line[i]));
-    }
+    info->SetHttpCode(ParseHttpStatusLine(header_line));
 
     if ((info->http_code() / 100) == 2) {
       return num_bytes;
@@ -453,21 +447,6 @@ string DownloadManager::EscapeUrl(const int64_t jobinfo_id, const string &url) {
            jobinfo_id, url.c_str(), escaped.c_str());
 
   return escaped;
-}
-
-/**
- * -1 of digits is not a valid Http return code
- */
-int DownloadManager::ParseHttpCode(const char digits[3]) {
-  int result = 0;
-  int factor = 100;
-  for (int i = 0; i < 3; ++i) {
-    if ((digits[i] < '0') || (digits[i] > '9'))
-      return -1;
-    result += (digits[i] - '0') * factor;
-    factor /= 10;
-  }
-  return result;
 }
 
 
@@ -1555,11 +1534,19 @@ bool DownloadManager::VerifyAndFinalize(const int curl_error, JobInfo *info) {
     case CURLE_PARTIAL_FILE:
     case CURLE_GOT_NOTHING:
     case CURLE_RECV_ERROR:
+    case CURLE_HTTP2:
+    case CURLE_HTTP2_STREAM:
+#if LIBCURL_VERSION_NUM >= 0x074400
+    case CURLE_HTTP3:
+#endif
       info->SetErrorCode((info->proxy() == "DIRECT") ? kFailHostShortTransfer
                                                      : kFailProxyShortTransfer);
       break;
     case CURLE_FILE_COULDNT_READ_FILE:
     case CURLE_COULDNT_CONNECT:
+#if LIBCURL_VERSION_NUM >= 0x074500
+    case CURLE_QUIC_CONNECT_ERROR:
+#endif
       if (info->proxy() != "DIRECT") {
         // This is a guess.  Fail-over can still change to switching host
         info->SetErrorCode(kFailProxyConnection);
