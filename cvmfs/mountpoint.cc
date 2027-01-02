@@ -1401,8 +1401,19 @@ bool MountPoint::CreateCatalogManager() {
 
 bool MountPoint::CreateDownloadManagers() {
   string optarg;
+  unsigned num_connections = kDefaultNumConnections;
+  if (options_mgr_->GetValue("CVMFS_MAX_CONNECTIONS", &optarg)) {
+    const uint64_t value = String2Uint64(optarg);
+    if (value >= 1 && value <= kMaxNumConnections) {
+      num_connections = static_cast<unsigned>(value);
+    } else {
+      LogCvmfs(kLogCvmfs, kLogDebug | kLogSyslogWarn,
+               "CVMFS_MAX_CONNECTIONS must be between 1 and %u, using %u",
+               unsigned(kMaxNumConnections), num_connections);
+    }
+  }
   download_mgr_ = new download::DownloadManager(
-      kDefaultNumConnections,
+      num_connections,
       perf::StatisticsTemplate("download", statistics_));
   download_mgr_->SetCredentialsAttachment(authz_attachment_);
 

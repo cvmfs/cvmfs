@@ -636,6 +636,27 @@ TEST_F(T_MountPoint, History) {
 }
 
 
+TEST_F(T_MountPoint, MaxConnections) {
+  CreateMiniRepository(&options_mgr_, &repo_path_);
+  std::unique_ptr<FileSystem> fs(FileSystem::Create(fs_info_));
+  ASSERT_EQ(loader::kFailOk, fs->boot_status());
+
+  // Unset, valid, and out of range or not a number: the default stays
+  const char *values[] = {"", "1", "64", "0", "100000", "many"};
+  const unsigned expected[] = {16, 1, 64, 16, 16, 16};
+  for (unsigned i = 0; i < 6; ++i) {
+    if (i > 0)
+      options_mgr_.SetValue("CVMFS_MAX_CONNECTIONS", values[i]);
+    std::unique_ptr<MountPoint> mp(
+        MountPoint::Create("keys.cern.ch", fs.get()));
+    ASSERT_EQ(loader::kFailOk, mp->boot_status());
+    EXPECT_EQ(expected[i], mp->download_mgr()->max_connections()) << values[i];
+    EXPECT_EQ(expected[i], mp->external_download_mgr()->max_connections())
+        << values[i];
+  }
+}
+
+
 TEST_F(T_MountPoint, MaxServers) {
   CreateMiniRepository(&options_mgr_, &repo_path_);
   string server_url;

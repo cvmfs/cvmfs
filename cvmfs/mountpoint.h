@@ -632,6 +632,10 @@ class MountPoint : SingleCopy, public BootFactory {
    */
   static const unsigned kDefaultNumConnections = 16;
   /**
+   * Upper limit for CVMFS_MAX_CONNECTIONS
+   */
+  static const unsigned kMaxNumConnections = 1024;
+  /**
    * Default network timeout
    */
   static const unsigned kDefaultTimeoutSec = 5;

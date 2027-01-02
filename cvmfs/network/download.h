@@ -240,6 +240,7 @@ class DownloadManager {  // NOLINT(clang-analyzer-optin.performance.Padding)
   void UseSystemCertificatePath();
 
   bool SetShardingPolicy(const ShardingPolicySelector type);
+  uint32_t max_connections() const { return pool_max_handles_; }
   void SetFailoverIndefinitely();
   void SetFqrn(const std::string &fqrn) { fqrn_ = fqrn; }
   void SetInfoHeaderTemplate(const std::string &templ) {
