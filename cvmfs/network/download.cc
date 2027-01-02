@@ -52,6 +52,7 @@
 #include "crypto/hash.h"
 #include "duplex_curl.h"  // IWYU pragma: keep
 #include "interrupt.h"
+#include "network/http_status.h"
 #include "network/sink_mem.h"
 #include "network/sink_path.h"
 #include "sanitizer.h"
@@ -155,7 +156,7 @@ static size_t CallbackCurlHeader(void *ptr, size_t size, size_t nmemb,
       return 0;
     }
 
-    info->SetHttpCode(DownloadManager::ParseStatusLine(header_line));
+    info->SetHttpCode(ParseHttpStatusLine(header_line));
 
     if ((info->http_code() / 100) == 2) {
       return num_bytes;
@@ -446,37 +447,6 @@ string DownloadManager::EscapeUrl(const int64_t jobinfo_id, const string &url) {
            jobinfo_id, url.c_str(), escaped.c_str());
 
   return escaped;
-}
-
-/**
- * -1 of digits is not a valid Http return code
- */
-int DownloadManager::ParseHttpCode(const char digits[3]) {
-  int result = 0;
-  int factor = 100;
-  for (int i = 0; i < 3; ++i) {
-    if ((digits[i] < '0') || (digits[i] > '9'))
-      return -1;
-    result += (digits[i] - '0') * factor;
-    factor /= 10;
-  }
-  return result;
-}
-
-
-/**
- * Gets the status code out of "HTTP/1.1 200 OK". As of HTTP/2, there is neither
- * a minor version nor a reason: "HTTP/2 200".
- * Returns -1 if there is no valid code.
- */
-int DownloadManager::ParseStatusLine(const string &status_line) {
-  const size_t pos_space = status_line.find(' ');
-  if (pos_space == string::npos)
-    return -1;
-  const size_t pos_code = status_line.find_first_not_of(' ', pos_space);
-  if ((pos_code == string::npos) || (pos_code + 3 > status_line.length()))
-    return -1;
-  return ParseHttpCode(&status_line[pos_code]);
 }
 
 

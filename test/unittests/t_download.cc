@@ -18,6 +18,7 @@
 #include "gtest/gtest.h"
 #include "interrupt.h"
 #include "network/download.h"
+#include "network/http_status.h"
 #include "network/sink.h"
 #include "network/sink_mem.h"
 #include "network/sink_file.h"
@@ -683,34 +684,34 @@ TEST_F(T_Download, ParseHttpCode) {
   digits[0] = '0';
   digits[1] = '0';
   digits[2] = 'a';
-  EXPECT_EQ(-1, DownloadManager::ParseHttpCode(digits));
+  EXPECT_EQ(-1, ParseHttpCode(digits));
   digits[0] = '0';
   digits[1] = '0';
   digits[2] = '0';
-  EXPECT_EQ(0, DownloadManager::ParseHttpCode(digits));
+  EXPECT_EQ(0, ParseHttpCode(digits));
   digits[0] = '0';
   digits[1] = '0';
   digits[2] = '1';
-  EXPECT_EQ(1, DownloadManager::ParseHttpCode(digits));
+  EXPECT_EQ(1, ParseHttpCode(digits));
   digits[0] = '1';
   digits[1] = '0';
   digits[2] = '1';
-  EXPECT_EQ(101, DownloadManager::ParseHttpCode(digits));
+  EXPECT_EQ(101, ParseHttpCode(digits));
   digits[0] = '9';
   digits[1] = '9';
   digits[2] = '9';
-  EXPECT_EQ(999, DownloadManager::ParseHttpCode(digits));
+  EXPECT_EQ(999, ParseHttpCode(digits));
 }
 
-TEST_F(T_Download, ParseStatusLine) {
-  EXPECT_EQ(200, DownloadManager::ParseStatusLine("HTTP/1.1 200 OK\r\n"));
-  EXPECT_EQ(404, DownloadManager::ParseStatusLine("HTTP/1.0  404\r\n"));
-  EXPECT_EQ(200, DownloadManager::ParseStatusLine("HTTP/2 200 \r\n"));
-  EXPECT_EQ(503, DownloadManager::ParseStatusLine("HTTP/3 503"));
-  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 20"));
-  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 abc\r\n"));
-  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/2 "));
-  EXPECT_EQ(-1, DownloadManager::ParseStatusLine("HTTP/1.1"));
+TEST_F(T_Download, ParseHttpStatusLine) {
+  EXPECT_EQ(200, ParseHttpStatusLine("HTTP/1.1 200 OK\r\n"));
+  EXPECT_EQ(404, ParseHttpStatusLine("HTTP/1.0  404\r\n"));
+  EXPECT_EQ(200, ParseHttpStatusLine("HTTP/2 200 \r\n"));
+  EXPECT_EQ(503, ParseHttpStatusLine("HTTP/3 503"));
+  EXPECT_EQ(-1, ParseHttpStatusLine("HTTP/2 20"));
+  EXPECT_EQ(-1, ParseHttpStatusLine("HTTP/2 abc\r\n"));
+  EXPECT_EQ(-1, ParseHttpStatusLine("HTTP/2 "));
+  EXPECT_EQ(-1, ParseHttpStatusLine("HTTP/1.1"));
 }
 
 TEST_F(T_Download, EscapeUrl) {

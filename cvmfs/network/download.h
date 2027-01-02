@@ -178,9 +178,6 @@ class DownloadManager {  // NOLINT(clang-analyzer-optin.performance.Padding)
                   const std::string &name = "standard");
   ~DownloadManager();
 
-  static int ParseHttpCode(const char digits[3]);
-  static int ParseStatusLine(const std::string &status_line);
-
   void Spawn();
   DownloadManager *Clone(const perf::StatisticsTemplate &statistics,
                          const std::string &cloned_name);
