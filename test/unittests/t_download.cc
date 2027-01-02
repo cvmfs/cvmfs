@@ -3,12 +3,16 @@
  */
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "c_file_sandbox.h"
@@ -23,6 +27,7 @@
 #include "network/sink_file.h"
 #include "statistics.h"
 #include "util/file_guard.h"
+#include "util/platform.h"
 #include "util/posix.h"
 #include "util/prng.h"
 
@@ -53,6 +58,48 @@ HTTPResponse FlakyServerHandler(const HTTPRequest & /*req*/, void *data) {
     response.body = "payload";
   }
   return response;
+}
+
+/**
+ * Fails the first request to each path but /good
+ */
+struct BackoffServerState {
+  BackoffServerState() : num_failures(0), num_retries(0) { }
+  std::set<std::string> failed;  // only used by the server thread
+  std::atomic<int> num_failures;
+  std::atomic<int> num_retries;
+};
+
+HTTPResponse BackoffServerHandler(const HTTPRequest &req, void *data) {
+  BackoffServerState *state = static_cast<BackoffServerState *>(data);
+  HTTPResponse response;
+  response.body = "payload";
+  if (req.path == "/good")
+    return response;
+  if (state->failed.insert(req.path).second) {
+    response.code = 502;
+    response.reason = "Error";
+    state->num_failures++;
+  } else {
+    state->num_retries++;
+  }
+  return response;
+}
+
+struct BackgroundFetch {
+  download::DownloadManager *download_mgr;
+  std::string url;
+  download::Failures result;
+  pthread_t thread;
+};
+
+void *MainBackgroundFetch(void *data) {
+  BackgroundFetch *fetch = static_cast<BackgroundFetch *>(data);
+  cvmfs::MemSink memsink;
+  download::JobInfo info(&fetch->url, false /* compressed */,
+                         false /* probe hosts */, NULL, &memsink);
+  fetch->result = fetch->download_mgr->Fetch(&info);
+  return NULL;
 }
 
 }  // anonymous namespace
@@ -500,6 +547,66 @@ TEST_F(T_Download, RemoteFileNoRetryInternalServerError) {
   download_mgr.Fetch(&info);
   EXPECT_EQ(kFailHostHttp, info.error_code());
   EXPECT_EQ(1, state.num_requests);
+}
+
+TEST_F(T_Download, BackoffSingleThreaded) {
+  BackoffServerState state;
+  MockHTTPServer server(8085);
+  server.SetResponseCallback(BackoffServerHandler, &state);
+  ASSERT_TRUE(server.Start());
+
+  // The initial backoff is random, here it is practically always the maximum
+  download_mgr.SetRetryParameters(1, 1000000000, 200);
+  string url = "http://127.0.0.1:8085/bad";
+  cvmfs::MemSink memsink;
+  JobInfo info(&url, false /* compressed */, false /* probe hosts */, NULL,
+               &memsink);
+  const uint64_t start = platform_monotonic_time_ns();
+  EXPECT_EQ(kFailOk, download_mgr.Fetch(&info));
+  EXPECT_GE(platform_monotonic_time_ns() - start, 190U * 1000 * 1000);
+  EXPECT_EQ(1, state.num_retries.load());
+}
+
+TEST_F(T_Download, BackoffDoesNotBlockOthers) {
+  BackoffServerState state;
+  MockHTTPServer server(8085);
+  server.SetResponseCallback(BackoffServerHandler, &state);
+  ASSERT_TRUE(server.Start());
+
+  // The initial backoff is random, here it is practically always the maximum
+  download_mgr.SetRetryParameters(1, 1000000000, 2000);
+  download_mgr.Spawn();
+
+  const int kNumBad = 4;
+  BackgroundFetch bad[kNumBad];
+  const uint64_t start = platform_monotonic_time_ns();
+  for (int i = 0; i < kNumBad; ++i) {
+    bad[i].download_mgr = &download_mgr;
+    bad[i].url = "http://127.0.0.1:8085/bad" + StringifyInt(i);
+    ASSERT_EQ(0, pthread_create(&bad[i].thread, NULL, MainBackgroundFetch,
+                                &bad[i]));
+  }
+  while (state.num_failures.load() == 0)
+    SafeSleepMs(1);
+  SafeSleepMs(100);  // let the failure arrive
+
+  // Other downloads go on while the failed ones wait
+  string url = "http://127.0.0.1:8085/good";
+  cvmfs::MemSink memsink;
+  JobInfo info(&url, false /* compressed */, false /* probe hosts */, NULL,
+               &memsink);
+  EXPECT_EQ(kFailOk, download_mgr.Fetch(&info));
+  EXPECT_EQ(0, state.num_retries.load());
+
+  // The failed ones wait at the same time, not one after another
+  for (int i = 0; i < kNumBad; ++i) {
+    pthread_join(bad[i].thread, NULL);
+    EXPECT_EQ(kFailOk, bad[i].result);
+  }
+  const uint64_t elapsed_ms = (platform_monotonic_time_ns() - start) / 1000000;
+  EXPECT_GE(elapsed_ms, 1900U);
+  EXPECT_LT(elapsed_ms, 2000U * kNumBad);
+  EXPECT_EQ(kNumBad, state.num_retries.load());
 }
 
 TEST_F(T_Download, NoFailover404Host) {

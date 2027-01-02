@@ -284,11 +284,12 @@ class DownloadManager {  // NOLINT(clang-analyzer-optin.performance.Padding)
   bool ValidateProxyIpsUnlocked(const std::string &url, const dns::Host &host);
   void UpdateStatistics(CURL *handle);
   bool CanRetry(const JobInfo *info);
-  void Backoff(JobInfo *info);
+  unsigned Backoff(JobInfo *info);
   void SetNocache(JobInfo *info);
   void SetRegularCache(JobInfo *info);
   void ProcessLink(JobInfo *info);
-  bool VerifyAndFinalize(const int curl_error, JobInfo *info);
+  bool VerifyAndFinalize(const int curl_error, JobInfo *info,
+                         unsigned *backoff_ms);
   void InitHeaders();
   void CloneProxyConfig(DownloadManager *clone);
   void CheckHostInfoReset(const std::string &typ, HostInfo &info,
