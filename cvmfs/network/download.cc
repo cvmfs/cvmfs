@@ -59,6 +59,7 @@
 #include "util/algorithm.h"
 #include "util/exception.h"
 #include "util/logging.h"
+#include "util/platform.h"
 #include "util/posix.h"
 #include "util/prng.h"
 #include "util/smalloc.h"
@@ -575,6 +576,10 @@ void *DownloadManager::MainDownload(void *data) {
   download_mgr->watch_fds_[kIdxPipeJobs].revents = 0;
   download_mgr->watch_fds_inuse_ = 2;
 
+  // Transfers that wait for their next attempt, by the monotonic time in ns at
+  // which it is due.  Sleeping here would block all other transfers.
+  std::multimap<uint64_t, CURL *> delayed_retries;
+
   int still_running = 0;
   struct timeval timeval_start, timeval_stop;
   gettimeofday(&timeval_start, NULL);
@@ -591,6 +596,10 @@ void *DownloadManager::MainDownload(void *data) {
       timeout = 100;
       */
       timeout = 1;
+    } else if (!delayed_retries.empty()) {
+      const uint64_t now = platform_monotonic_time_ns();
+      const uint64_t due = delayed_retries.begin()->first;
+      timeout = (due > now) ? static_cast<int>((due - now) / 1000000 + 1) : 0;
     } else {
       timeout = -1;
       gettimeofday(&timeval_stop, NULL);
@@ -614,12 +623,23 @@ void *DownloadManager::MainDownload(void *data) {
     if (download_mgr->watch_fds_[kIdxPipeTerminate].revents)
       break;
 
+    // Start the retries that are due
+    while (!delayed_retries.empty()
+           && (delayed_retries.begin()->first
+               <= platform_monotonic_time_ns())) {
+      CURL *handle = delayed_retries.begin()->second;
+      delayed_retries.erase(delayed_retries.begin());
+      curl_multi_add_handle(download_mgr->curl_multi_, handle);
+      curl_multi_socket_action(download_mgr->curl_multi_, CURL_SOCKET_TIMEOUT,
+                               0, &still_running);
+    }
+
     // New job arrives
     if (download_mgr->watch_fds_[kIdxPipeJobs].revents) {
       download_mgr->watch_fds_[kIdxPipeJobs].revents = 0;
       JobInfo *info;
       download_mgr->pipe_jobs_->Read<JobInfo *>(&info);
-      if (!still_running) {
+      if (!still_running && delayed_retries.empty()) {
         gettimeofday(&timeval_start, NULL);
       }
       CURL *handle = download_mgr->AcquireCurlHandle();
@@ -678,7 +698,14 @@ void *DownloadManager::MainDownload(void *data) {
                  download_mgr->name_.c_str(), info->id(), redir_count);
 
         curl_multi_remove_handle(download_mgr->curl_multi_, easy_handle);
-        if (download_mgr->VerifyAndFinalize(curl_error, info)) {
+        unsigned backoff_ms;
+        if (download_mgr->VerifyAndFinalize(curl_error, info, &backoff_ms)) {
+          if (backoff_ms > 0) {
+            const uint64_t due = platform_monotonic_time_ns()
+                                 + static_cast<uint64_t>(backoff_ms) * 1000000;
+            delayed_retries.insert(std::make_pair(due, easy_handle));
+            continue;
+          }
           curl_multi_add_handle(download_mgr->curl_multi_, easy_handle);
           curl_multi_socket_action(download_mgr->curl_multi_,
                                    CURL_SOCKET_TIMEOUT,
@@ -1320,9 +1347,9 @@ bool DownloadManager::CanRetry(const JobInfo *info) {
  * cvmfs nodes.
  * Retry only when HTTP caching is on.
  *
- * \return true if backoff has been performed, false otherwise
+ * \return the time in ms that the caller has to wait before the retry
  */
-void DownloadManager::Backoff(JobInfo *info) {
+unsigned DownloadManager::Backoff(JobInfo *info) {
   unsigned backoff_init_ms = 0;
   unsigned backoff_max_ms = 0;
   {
@@ -1345,7 +1372,7 @@ void DownloadManager::Backoff(JobInfo *info) {
   LogCvmfs(kLogDownload, kLogDebug,
            "(manager '%s' - id %" PRId64 ") backing off for %d ms",
            name_.c_str(), info->id(), info->backoff_ms());
-  SafeSleepMs(info->backoff_ms());
+  return info->backoff_ms();
 }
 
 void DownloadManager::SetNocache(JobInfo *info) {
@@ -1475,9 +1502,12 @@ void DownloadManager::ProcessLink(JobInfo *info) {
  * Checks the result of a curl download and implements the failure logic, such
  * as changing the proxy server.  Takes care of cleanup.
  *
+ * \param[out] backoff_ms how long to wait before performing another download
  * \return true if another download should be performed, false otherwise
  */
-bool DownloadManager::VerifyAndFinalize(const int curl_error, JobInfo *info) {
+bool DownloadManager::VerifyAndFinalize(const int curl_error, JobInfo *info,
+                                        unsigned *backoff_ms) {
+  *backoff_ms = 0;
   LogCvmfs(kLogDownload, kLogDebug,
            "(manager '%s' - id %" PRId64 ") "
            "Verify downloaded url %s, proxy %s (curl error %d)",
@@ -1786,13 +1816,13 @@ bool DownloadManager::VerifyAndFinalize(const int curl_error, JobInfo *info) {
         default:
           if (IsProxyTransferError(info->error_code())) {
             if (same_url_retry) {
-              Backoff(info);
+              *backoff_ms = Backoff(info);
             } else {
               switch_proxy = true;
             }
           } else if (IsHostTransferError(info->error_code())) {
             if (same_url_retry) {
-              Backoff(info);
+              *backoff_ms = Backoff(info);
             } else {
               switch_host = true;
             }
@@ -2189,7 +2219,9 @@ Failures DownloadManager::Fetch(JobInfo *info) {
     SetUrlOptions(info);
     // curl_easy_setopt(handle, CURLOPT_VERBOSE, 1);
     int retval;
+    unsigned backoff_ms = 0;
     do {
+      SafeSleepMs(backoff_ms);
       retval = curl_easy_perform(handle);
       perf::Inc(counters_->n_requests);
       double elapsed;
@@ -2198,7 +2230,7 @@ Failures DownloadManager::Fetch(JobInfo *info) {
         perf::Xadd(counters_->sz_transfer_time,
                    static_cast<int64_t>(elapsed * 1000));
       }
-    } while (VerifyAndFinalize(retval, info));
+    } while (VerifyAndFinalize(retval, info, &backoff_ms));
     result = info->error_code();
     // Prevent the handle from being added to the idle list, which
     // avoids that it is mistakenly picked up by the multi handle later
