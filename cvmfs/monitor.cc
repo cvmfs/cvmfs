@@ -442,6 +442,8 @@ void Watchdog::Fork(bool needs_read_environ, bool retain_root) {
           pipe_watchdog_->CloseWriteFd();
           Daemonize();
 #ifndef __APPLE__
+          // Distinguish the watchdog from the supervisee in ps, top, and pgrep
+          pthread_setname_np(pthread_self(), "cvmfs_watchdog");
           if (!oom_score_adj_.empty()) {
             // After seteuid() the process is non-dumpable and its /proc
             // entries are owned by root, so temporarily regain root if possible
