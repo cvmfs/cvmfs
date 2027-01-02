@@ -1909,7 +1909,8 @@ cvmfs_killall() {
   echo -n "Terminating cvmfs2 processes... "
   # killall doesn't work because the cvmfs2 binary might have been replaced
   pkill -SIGKILL -f ${INSTALL_BASE}/bin/cvmfs2 >/dev/null 2>&1
-  waitfor cvmfs2 10 ${INSTALL_BASE}/bin/cvmfs2
+  waitfor cvmfs2 10 ${INSTALL_BASE}/bin/cvmfs2 \
+    && waitfor cvmfs2_watchdog 10 ${INSTALL_BASE}/bin/cvmfs2
   if [ $? -ne 0 ]; then
     echo "Failed!"
     return 1
