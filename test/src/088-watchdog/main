@@ -10,6 +10,11 @@ cvmfs_run_test() {
   ls /cvmfs/lhcb.cern.ch || return 2
   local pid_watchdog=$(sudo cvmfs_talk -i lhcb.cern.ch pid watchdog)
   echo "*** PID of watchdog is $pid_watchdog"
+  if ! running_on_osx; then
+    local name_watchdog=$(ps -o comm= -p $pid_watchdog)
+    echo "*** name of watchdog is $name_watchdog"
+    [ "x$name_watchdog" = "xcvmfs2_watchdog" ] || return 3
+  fi
   sudo kill -9 $pid_watchdog
   sleep 5
 
